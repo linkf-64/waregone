@@ -87,3 +87,31 @@ def test_gui_recovery_break_uses_real_breakers(window, tmp_path):
     assert (out / "b.png").read_bytes() == png
     # The ransom note does not have the appended extension, so it is not "decrypted".
     assert sorted(p.name for p in out.rglob("*") if p.is_file()) == ["a.pdf", "b.png"]
+
+
+def test_gui_system_check_page(window, monkeypatch):
+    from waregone.system.report import SystemFinding, SystemReport
+    import waregone.system as system
+    sp = window.system
+    assert window.pages.index(sp) == 5
+    rep = SystemReport(findings=[
+        SystemFinding("masquerade", "malicious", "Process svch0st.exe (PID 9) poses as another program",
+                      "Name imitates svchost.exe", pid=9, path=r"C:\Users\x\svch0st.exe"),
+        SystemFinding("kernel", "info", "Kernel is tainted", "W")], notes=["test note"])
+    seen = {}
+    monkeypatch.setattr(system, "run_checks", lambda **k: (seen.update(k), rep)[1])
+    sp.cb_probe.setChecked(True)
+    assert sp.run_check()
+    assert _wait(lambda: not sp.busy and sp.report is rep, 10)
+    assert seen["probe"] is True and seen["kernel"] is True
+    assert sp.table.rowCount() == 2 and sp.table.item(0, 0).text() == "malicious"
+    assert sp.table.item(0, 1).text() == "Poses as another app"
+    assert "1 threat" in sp.status.text() and "test note" in sp.notes.text()
+
+
+def test_gui_system_check_real_process_scan(window):
+    sp = window.system
+    sp.cb_kernel.setChecked(False)
+    assert sp.run_check()
+    assert _wait(lambda: not sp.busy and sp.report is not None, 30)
+    assert sp.report.checks_run == ["processes"]

@@ -125,7 +125,7 @@ def test_sources_file_override(home, fake_net):
 
 def test_defaults_are_marked_unverified():
     assert "UNVERIFIED" in updates.__doc__
-    assert all(s.split(":", 1)[0] in ("hashes", "yara-zip", "yara") for s in updates.DEFAULT_SOURCES)
+    assert all(s.split(":", 1)[0] in ("hashes", "yara-zip", "yara", "drivers") for s in updates.DEFAULT_SOURCES)
 
 
 def test_zip_with_too_many_files_is_limited(home, fake_net, monkeypatch):

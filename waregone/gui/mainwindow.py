@@ -16,12 +16,13 @@ from .pages.realtime import NOTIFY_KINDS, RealtimePage
 from .pages.recovery import RecoveryPage
 from .pages.scan import ScanPage
 from .pages.settings_page import AboutPage, SettingsPage
+from .pages.system import SystemPage
 from .settings import Settings
 from .theme import apply_theme, make_icon
 from .workers import shutdown_workers
 
 PAGE_NAMES = ["Dashboard", "Scan", "Quarantine", "Real-time protection", "Ransomware recovery",
-              "Settings", "About"]
+              "System check", "Settings", "About"]
 
 
 class MainWindow(QMainWindow):
@@ -43,10 +44,11 @@ class MainWindow(QMainWindow):
         self.quarantine = QuarantinePage(self.settings)
         self.realtime = RealtimePage(self.settings)
         self.recovery = RecoveryPage(self.settings)
+        self.system = SystemPage(self.settings)
         self.settings_page = SettingsPage(self.settings)
         self.about = AboutPage()
         self.pages: list[Any] = [self.dashboard, self.scan, self.quarantine, self.realtime,
-                                 self.recovery, self.settings_page, self.about]
+                                 self.recovery, self.system, self.settings_page, self.about]
 
         central = QWidget()
         row = QHBoxLayout(central)

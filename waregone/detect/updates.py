@@ -3,11 +3,13 @@
 Layout of the destination folder:
     hashes.txt    one "sha256 name" per line (merged with older entries)
     rules/*.yar   rule files that compile on their own
+    vulnerable_drivers.txt   "sha256 category: name" for known vulnerable/malicious Windows drivers
 
 Sources are strings, one of:
     hashes:<url>     text or CSV with SHA-256 hashes (first 64-hex value on each line)
     yara-zip:<url>   zip with .yar/.yara files
     yara:<url>       one .yar file
+    drivers:<url>    LOLDrivers JSON (list of entries with Category, Tags, KnownVulnerableSamples[].SHA256)
 A source without prefix is typed by its URL: *.zip = yara-zip, *.yar/*.yara = yara, else hashes.
 A URL may contain {ENV_NAME}; it is replaced with that environment variable. A source with
 a missing variable is skipped (so API keys never live in config files or error messages).
@@ -47,13 +49,15 @@ DEFAULT_SOURCES = [
     "hashes:https://mb-api.abuse.ch/v2/files/exports/{WAREGONE_ABUSECH_KEY}/recent.csv",
     # UNVERIFIED asset name.
     "yara-zip:https://github.com/YARAHQ/yara-forge/releases/latest/download/yara-forge-rules-core.zip",
+    # Checked 2026-12-05: JSON list, 713 entries, 2430 SHA-256 samples, about 36 MB.
+    "drivers:https://www.loldrivers.io/api/drivers.json",
 ]
 YARA_EXTERNALS = {"filename": "", "filepath": "", "extension": "", "filetype": "", "owner": ""}
 MAX_DOWNLOAD = 300 << 20
 MAX_RULE_FILE = 64 << 20
 MAX_RULE_FILES = 500
 _HEX64 = re.compile(r"\b[0-9a-fA-F]{64}\b")
-_PREFIX = re.compile(r"^(hashes|yara-zip|yara):(?=https?://)")
+_PREFIX = re.compile(r"^(hashes|yara-zip|yara|drivers):(?=https?://)")
 _ENVVAR = re.compile(r"\{([A-Z0-9_]+)\}")
 
 
@@ -144,6 +148,38 @@ def _read_hash_file(path: Path) -> dict[str, str]:
     return out
 
 
+def parse_loldrivers(data: bytes) -> dict[str, str]:
+    """sha256 -> "category: name" from the LOLDrivers JSON. Raises UpdateError if the format is wrong."""
+    import json
+    try:
+        entries = json.loads(data.decode("utf-8", errors="replace"))
+    except ValueError as e:
+        raise UpdateError("not valid JSON") from e
+    if not isinstance(entries, list):
+        raise UpdateError("unexpected JSON layout (expected a list)")
+    out: dict[str, str] = {}
+    for e in entries:
+        if not isinstance(e, dict):
+            continue
+        cat = str(e.get("Category") or "vulnerable driver").strip().lower()
+        tags = e.get("Tags") or []
+        name = str(tags[0]) if tags else str(e.get("Id", "driver"))
+        for smp in e.get("KnownVulnerableSamples") or []:
+            h = str((smp or {}).get("SHA256") or "").strip().lower()
+            if _HEX64.fullmatch(h):
+                out.setdefault(h, f"{cat}: {name}")
+    return out
+
+
+def _write_hash_file(path: Path, entries: dict[str, str], header: str) -> None:
+    tmp = path.with_name(path.name + ".tmp")
+    with open(tmp, "w", encoding="utf-8") as fh:
+        fh.write(header)
+        for h, name in entries.items():
+            fh.write(f"{h} {name}\n")
+    os.replace(tmp, path)
+
+
 def check_rule_file(path: Path) -> str | None:
     """Compile one rule file on its own. Return None if OK, else the error text."""
     if yara is None:
@@ -172,6 +208,8 @@ def update_signatures(dest: Path | None = None, sources: list[str] | None = None
     errors: list[str] = []
     dropped: list[str] = []
     new_hashes: dict[str, str] = {}
+    new_drivers: dict[str, str] = {}
+    drivers_ok = False
     new_rules: dict[str, bytes] = {}      # file name -> content
     failed_prefixes: list[str] = []
     rules_attempted = False
@@ -196,6 +234,16 @@ def update_signatures(dest: Path | None = None, sources: list[str] | None = None
             errors.append(f"{shown}: {e}")
             if kind != "hashes":
                 failed_prefixes.append(prefix)
+            continue
+        if kind == "drivers":
+            try:
+                found = parse_loldrivers(data)
+            except UpdateError as e:
+                errors.append(f"{shown}: {e}")
+                continue
+            new_drivers.update(found)
+            drivers_ok = True
+            say(f"  {len(found)} driver hashes")
             continue
         if kind == "hashes":
             hs = parse_hashes(data)
@@ -257,6 +305,12 @@ def update_signatures(dest: Path | None = None, sources: list[str] | None = None
         os.replace(tmp, hash_file)
     n_hashes = len(merged) if (hashes_ok or n_before) else 0
 
+    drv_file = dest / "vulnerable_drivers.txt"
+    drv = _read_hash_file(drv_file)
+    if drivers_ok:
+        drv.update(new_drivers)
+        _write_hash_file(drv_file, drv, "# Downloaded by waregone update from LOLDrivers. Format: sha256 category: name\n")
+
     # rules: build a new folder, then swap
     rules_dir = dest / "rules"
     if rules_attempted and (new_rules or not rules_dir.exists()):
@@ -275,5 +329,5 @@ def update_signatures(dest: Path | None = None, sources: list[str] | None = None
         os.replace(new_dir, rules_dir)
         shutil.rmtree(old_dir, ignore_errors=True)
     n_rules = len(list(rules_dir.glob("*.yar"))) if rules_dir.is_dir() else 0
-    say(f"Done: {n_rules} rule files, {n_hashes} hashes, {len(errors)} problems")
-    return {"rules": n_rules, "hashes": n_hashes, "errors": errors, "dropped": dropped}
+    say(f"Done: {n_rules} rule files, {n_hashes} hashes, {len(drv)} driver hashes, {len(errors)} problems")
+    return {"rules": n_rules, "hashes": n_hashes, "drivers": len(drv), "errors": errors, "dropped": dropped}

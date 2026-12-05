@@ -126,3 +126,19 @@ run(argv: list[str] | None = None) -> int     # `waregone gui` command
 The GUI uses only the public APIs above. While other areas are not merged, the GUI must
 degrade cleanly: wrap `from waregone.realtime import ...` and `from waregone.recovery import ...`
 in try/except ImportError and show "not available" for that tab.
+
+## New API – system (v0.3)
+
+```python
+from waregone.system import run_checks, SystemReport, SystemFinding
+run_checks(kernel=True, processes=True, ports=False, probe=False,
+           probe_seconds=5.0, probe_cycles=2, progress=None) -> SystemReport
+# SystemReport: findings, notes, checks_run, elevated, .flagged, .to_dict()
+# SystemFinding: category ("kernel"|"masquerade"|"anti_monitor"), severity ("info"|"suspicious"|"malicious"),
+#                title, detail, pid, path, score, evidence
+
+from waregone.system.masquerade import file_hits, check_processes, ProcInfo   # static / live
+from waregone.system.antimonitor import static_hits, probe                    # static / live decoy test
+```
+The scanner calls `masquerade.file_hits` and `antimonitor.static_hits` for every file, and loads
+`vulnerable_drivers.txt` (LOLDrivers, from `waregone update`).

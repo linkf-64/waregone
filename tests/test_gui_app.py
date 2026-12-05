@@ -92,7 +92,7 @@ def test_window_builds_and_every_page_opens(tmp_path):
     for i in range(len(w.pages)):
         w.show_page(i)
         assert w.stack.currentIndex() == i
-    assert w.nav.count() == 7
+    assert w.nav.count() == 8
     w.close()
 
 

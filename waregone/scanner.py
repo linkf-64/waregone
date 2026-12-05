@@ -15,6 +15,7 @@ from .detect.clamav import ClamAV
 from .detect.filetype import classify
 from .detect.virustotal import VirusTotal, VTError
 from .util import hash_and_head, iter_files
+from .system import antimonitor, masquerade
 
 try:  # optional dependency
     import yara  # type: ignore
@@ -123,6 +124,12 @@ class Scanner:
             _read_hashes(Path(hash_db), self.bad_hashes)
             if user_dir:
                 _read_hashes(user_dir / "hashes.txt", self.bad_hashes)
+        # Known vulnerable / malicious Windows drivers (LOLDrivers, via `waregone update`).
+        self.driver_hashes: dict[str, str] = {}
+        if hash_db:
+            _read_hashes(SIG_DIR / "vulnerable_drivers.txt", self.driver_hashes)
+            if user_dir:
+                _read_hashes(user_dir / "vulnerable_drivers.txt", self.driver_hashes)
         self.rules = None
         if yara and rules_dir:
             self.rules = self._compile_rules(Path(rules_dir), user_dir / "rules" if user_dir else None)
@@ -246,6 +253,10 @@ class Scanner:
 
         if f.sha256 in self.bad_hashes:
             f.add(100, f"Known-bad hash: {self.bad_hashes[f.sha256]}")
+        if f.sha256 in self.driver_hashes:
+            label = self.driver_hashes[f.sha256]
+            # A vulnerable (but genuine) driver is a risk, not proof of an attack.
+            f.add(100 if label.startswith("malicious") else 40, f"LOLDrivers: {label}")
 
         # YARA (or the built-in EICAR check)
         if self.rules is not None:
@@ -319,6 +330,12 @@ class Scanner:
                 blob = data if data is not None else self._read_all(path)
                 if blob:
                     self._merge(f, archives.ole_macro_hits(blob, name), {})
+
+        # Masquerading (poses as another program) and anti-monitoring (hides from Task Manager)
+        for pts, why in masquerade.file_hits(name, str(path or name), kind, f.details):
+            f.add(pts, why)
+        for pts, why in antimonitor.static_hits(head, kind):
+            f.add(pts, why)
 
         cap = CAP_KINDS.get(kind)
         if cap:

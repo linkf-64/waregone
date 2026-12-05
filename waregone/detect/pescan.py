@@ -161,6 +161,14 @@ def _pe_checks(pe, hits: list[Hit], details: dict, size: int) -> None:
     except Exception:
         pass
 
+    # Version information (CompanyName, OriginalFilename ...). Used by the masquerade check.
+    try:
+        vi = _version_info(pe)
+        if vi:
+            details["version_info"] = vi
+    except Exception:
+        pass
+
     # TLS callbacks
     try:
         tls = pe.DIRECTORY_ENTRY_TLS.struct
@@ -178,6 +186,25 @@ def _pe_checks(pe, hits: list[Hit], details: dict, size: int) -> None:
     # Unsigned + otherwise suspicious: small extra weight.
     if not signed and hits and any(p >= 15 for p, _ in hits):
         hits.append((5, "No Authenticode signature"))
+
+
+VERSION_KEYS = ("CompanyName", "OriginalFilename", "InternalName", "ProductName", "FileDescription")
+
+
+def _version_info(pe) -> dict[str, str]:
+    """Return the main StringFileInfo fields of a PE (empty dict if none)."""
+    out: dict[str, str] = {}
+    for fi in getattr(pe, "FileInfo", None) or []:
+        for entry in fi if isinstance(fi, list) else [fi]:
+            if getattr(entry, "Key", b"") != b"StringFileInfo":
+                continue
+            for st in getattr(entry, "StringTable", []):
+                for k, v in st.entries.items():
+                    key = k.decode(errors="replace") if isinstance(k, bytes) else str(k)
+                    if key in VERSION_KEYS and key not in out:
+                        val = v.decode(errors="replace") if isinstance(v, bytes) else str(v)
+                        out[key] = val.strip("\x00 ")[:200]
+    return out
 
 
 def _resource_has_pe(pe) -> bool:
