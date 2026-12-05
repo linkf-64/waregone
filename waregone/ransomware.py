@@ -28,6 +28,10 @@ class Family:
     note_names: tuple[str, ...]
     note_markers: tuple[bytes, ...]
     decryptor: str  # where to get a free decryptor, or why there isn't one
+    # False = some detail (extension or note name) is from memory and not confirmed.
+    # Treat a match for such a family as a weak hint only.
+    verified: bool = True
+    platforms: tuple[str, ...] = ("windows",)  # where the family is known to run
 
 
 FAMILIES = [
@@ -50,7 +54,57 @@ FAMILIES = [
     Family("Ryuk", (".ryk",), ("RyukReadMe.txt", "RyukReadMe.html"), (b"Ryuk",),
            "No public decryptor. Restore from backups."),
     Family("LockBit", (".lockbit",), ("Restore-My-Files.txt",), (b"LockBit",),
-           "Some LockBit 3.0 keys were seized in 2024; check No More Ransom for the current tool."),
+           "Some LockBit 3.0 keys were seized in 2024; check No More Ransom for the current tool.",
+           platforms=("windows", "linux", "esxi")),
+    # --- Added in v0.2. These are commonly reported extensions and note names.
+    # Variants and affiliates change names: always confirm with ID Ransomware and
+    # No More Ransom before you act on a match. Generic note names (readme.txt,
+    # info.txt) are left out on purpose: they would match normal files.
+    Family("Akira", (".akira",), ("akira_readme.txt",), (b"akira",),
+           "A free decryptor for some Akira versions was published by Avast. "
+           "Check No More Ransom for the current state.",
+           platforms=("windows", "linux", "esxi")),
+    Family("Royal", (".royal",), (), (),
+           "No public decryptor known. Restore from backups.",
+           platforms=("windows", "linux", "esxi")),
+    Family("BlackSuit", (".blacksuit",), ("README.BlackSuit.txt",), (b"blacksuit",),
+           "No public decryptor known. Restore from backups.",
+           platforms=("windows", "linux", "esxi")),
+    Family("Black Basta", (".basta",), (), (b"black basta",),
+           "A research tool for some versions was reported. Check No More Ransom.",
+           verified=False, platforms=("windows", "linux", "esxi")),
+    Family("Play", (".play",), (), (),
+           "No public decryptor known. Restore from backups.",
+           verified=False, platforms=("windows", "linux", "esxi")),
+    Family("Hive", (".hive",), ("HOW_TO_DECRYPT.txt",), (),
+           "Law enforcement took down Hive in 2023 and gave keys to victims. "
+           "Check No More Ransom.", platforms=("windows", "linux", "esxi")),
+    Family("Cl0p", (".clop", ".cl0p"), ("ClopReadMe.txt",), (),
+           "No public decryptor known. Restore from backups.",
+           platforms=("windows", "linux")),
+    Family("Cuba", (".cuba",), ("!!FAQ for Decryption!!.txt",), (),
+           "No public decryptor known. Restore from backups."),
+    Family("Phobos", (".phobos",), (), (b"phobos",),
+           "Free decryptors exist for some Phobos variants. Check No More Ransom.",
+           verified=False),
+    Family("Dharma/CrySiS", (".dharma", ".wallet", ".arrow"), (), (),
+           "Some old Dharma keys were published. Check No More Ransom.",
+           verified=False),
+    Family("Cerber", (".cerber", ".cerber2", ".cerber3"), (), (b"cerber",),
+           "No public decryptor known for later versions. Check No More Ransom.",
+           verified=False),
+    Family("BianLian", (".bianlian",), ("Look at this instruction.txt",), (b"bianlian",),
+           "Avast published a decryptor for BianLian in 2023. It may not work for newer versions."),
+    Family("Rhysida", (".rhysida",), ("CriticalBreachDetected.pdf",), (b"rhysida",),
+           "No public decryptor known. Restore from backups.", verified=False),
+    Family("Babuk", (".babyk", ".babuk"), (), (b"babuk", b"babyk"),
+           "Some Babuk victims could use a published decryptor. Check No More Ransom.",
+           verified=False, platforms=("windows", "linux", "esxi")),
+    Family("ESXiArgs", (".args",), ("How to Restore Your Files.html",), (),
+           "ESXi only. CISA published a recovery script that rebuilds VMs from the "
+           "unencrypted flat disk files. Read the script before you use it. "
+           "See https://github.com/cisagov/ESXiArgs-Recover",
+           platforms=("esxi",)),
 ]
 
 # Extensions that normal files also use. They count only on a double extension.
@@ -96,7 +150,8 @@ def identify(root: Path) -> dict:
     ranked = sorted(scores.items(), key=lambda kv: -kv[1])
     by_name = {f.name: f for f in FAMILIES}
     return {
-        "candidates": [{"family": n, "score": s, "decryptor": by_name[n].decryptor} for n, s in ranked],
+        "candidates": [{"family": n, "score": s, "decryptor": by_name[n].decryptor,
+                        "verified": by_name[n].verified} for n, s in ranked],
         "ransom_notes": sorted({str(n) for n in notes}),
         "top_extensions": sorted(ext_counts.items(), key=lambda kv: -kv[1])[:5],
         "errors": errors,
