@@ -1,6 +1,9 @@
 """False-positive reduction, allowlist, user signatures, cli flags, performance options."""
 import json
+import importlib.util
 from pathlib import Path
+
+import pytest
 
 from test_detect_samples import home  # noqa: F401  (fixture)
 
@@ -9,6 +12,9 @@ from waregone.cli import main
 from waregone.detect.allowlist import Allowlist
 from waregone.detect.filetype import classify
 from waregone.scanner import Scanner
+
+needs_yara = pytest.mark.skipif(importlib.util.find_spec("yara") is None, reason="yara-python not installed")
+needs_pefile = pytest.mark.skipif(importlib.util.find_spec("pefile") is None, reason="pefile not installed")
 
 RANSOM_TEXT = ("vssadmin delete shadows /all /quiet\n"
                "powershell -enc AAAA \nInvoke-Expression $x\n"
@@ -54,6 +60,7 @@ def test_plain_text_gets_lower_weight(home, tmp_path):
     assert any("reduced" in r for r in ft.reasons)
 
 
+@needs_yara
 def test_ransom_note_text_still_flagged(home, tmp_path):
     t = tmp_path / "README_DECRYPT.txt"
     t.write_text("Your files have been encrypted. Send bitcoin to decrypt.")
@@ -118,6 +125,7 @@ def test_allowlist_missing_file_is_empty(home):
 
 # --- user signatures ---------------------------------------------------------------------
 
+@needs_yara
 def test_user_hashes_and_rules_are_loaded(home, tmp_path):
     sig = home / "signatures"
     (sig / "rules").mkdir(parents=True)
@@ -139,6 +147,7 @@ def test_user_hashes_and_rules_are_loaded(home, tmp_path):
 
 # --- size limit, jobs, exclude -----------------------------------------------------------
 
+@needs_pefile
 def test_deep_size_limit(home, tmp_path):
     from test_detect_samples import build_pe
     f = tmp_path / "big.exe"

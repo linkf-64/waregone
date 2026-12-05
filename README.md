@@ -1,36 +1,97 @@
-# Waregone (prototype)
+# Waregone v0.2
 
-A defensive toolkit that **finds malware on a computer** and **helps get your files back** after ransomware.
-All analysis is static: Waregone never runs the files it inspects.
+Waregone is a defensive toolkit for Windows and Linux. It finds malware, stops ransomware
+early, and helps you get your files back after an attack.
 
-## What it does
+Waregone does static analysis only. It never runs the files that it examines.
+
+## Features
+
+| Area | What it does | Guide |
+|---|---|---|
+| Detection | Hash reputation, YARA rules, heuristics for scripts, PE and ELF files, scans inside ZIP and Office files, optional ClamAV engine, optional VirusTotal hash lookup, signature updates, allowlist | [docs/detect.md](docs/detect.md) |
+| Real-time protection | Watches folders, scans new files, finds mass encryption, uses canary (decoy) files, can suspend or kill the process that encrypts files | [docs/realtime.md](docs/realtime.md) |
+| Recovery | Identifies the ransomware family, finds free decryptors, breaks weak encryption, recovers the intact parts of partly encrypted files, restores from Shadow Copies and Linux snapshots, carves deleted originals from a disk image | [docs/recovery.md](docs/recovery.md) |
+| Desktop app | PySide6 window for all of the above, with a tray icon and notifications | [docs/gui.md](docs/gui.md) |
+
+## Honest limits
+
+- Strong modern ransomware (correct AES, RSA, ChaCha) **cannot be decrypted without the attacker's key**. No tool can do this.
+- Waregone recovers files only by these methods: a free decryptor exists, the encryption is weak, the ransomware encrypted only part of each file, a snapshot or backup exists, or the deleted originals are still on the disk.
+- If none of these apply: isolate the computer, keep the encrypted files, restore from a backup, and check [No More Ransom](https://www.nomoreransom.org/) again later.
+- Waregone is a prototype. It does not replace a maintained antivirus product.
+
+## Install
+
+Python 3.10 or later is necessary. Use Python 3.12 if your system Python is 3.14, because `yara-python` has no wheel for 3.14 yet.
+
+```bash
+uv venv -p 3.12 .venv
+VIRTUAL_ENV=.venv uv pip install -e ".[all,dev]"   # all = detect + realtime + recovery + gui
+```
+
+| Extra | Contents |
+|---|---|
+| `detect` | yara-python, pefile, pyelftools, oletools |
+| `realtime` | watchdog, psutil |
+| `recovery` | no extra packages |
+| `gui` | PySide6 |
+| `full` | detect + realtime + recovery |
+| `all` | full + gui |
+
+The core works with no extras, but with fewer checks.
+
+## Quick start
+
+```bash
+waregone scan ~/Downloads                     # exit code 1 if threats are found, 2 on error
+waregone scan ~/Downloads --quarantine --jobs 4
+waregone update                               # download YARA rules and hash lists
+waregone watch ~/Documents ~/Desktop          # real-time protection (Ctrl+C to stop)
+waregone recover plan /path/to/encrypted      # what can be recovered, and how
+waregone gui                                  # desktop app
+```
+
+## Commands
 
 | Command | Purpose |
 |---|---|
-| `scan <path> [--quarantine]` | Hash reputation + YARA rules + heuristics (double extensions, shadow-copy deletion, encoded PowerShell, suspicious PE imports, packing/entropy). Malicious files can be moved into a defanged quarantine vault. |
-| `quarantine list / restore <id> / delete <id>` | Manage quarantined files. |
-| `ransom-id <folder>` | Identify the ransomware family from encrypted file extensions and ransom notes, and point to the matching free decryptor (No More Ransom). |
-| `xor-recover <original> <encrypted> --decrypt-dir <dir> --ext .locked` | For weak ransomware that uses repeating-key XOR: recover the key from one file you still have an original of, then decrypt the rest into a separate folder (verified by file headers). |
-| `unpack <sample> [--out dir]` | Analyst helper: extracts URLs/IPs/registry keys, decodes base64 and PowerShell `-enc` blobs, brute-forces single-byte XOR, and unpacks UPX. |
+| `scan PATH` | Scan a file or folder. Options: `--quarantine`, `--jobs N`, `--exclude PATH`, `--threshold N`, `--json`, `--vt`, `--clamav` |
+| `quarantine list \| restore ID \| delete ID` | Manage quarantined files |
+| `update` | Download signatures into `$WAREGONE_HOME/signatures` |
+| `watch PATH ...` | Real-time protection. `--response alert\|suspend\|kill` (default `alert`). `--print-service` shows a systemd or Task Scheduler file |
+| `ransom-id DIR` | Identify the ransomware family |
+| `recover plan DIR` | Full recovery plan |
+| `recover snapshots PATH` / `recover restore ID REL_PATH --out DIR` | Find and restore from snapshots |
+| `recover salvage FILE_OR_DIR --out DIR` | Recover the intact parts of partly encrypted files |
+| `recover break ORIGINAL ENCRYPTED --decrypt-dir DIR --out DIR` | Break weak encryption with one original file |
+| `recover carve IMAGE --out DIR` | Carve deleted originals from a disk image (read-only) |
+| `xor-recover`, `unpack` | Older recovery command and analyst helper |
+| `gui` | Desktop app |
 
-## Honest limits
-Strong modern ransomware (AES/RSA, ChaCha) **cannot be decrypted without the attacker's key**. Waregone recovers files only when the family is weak or its keys have been released. Otherwise: isolate the machine, keep the encrypted files, restore from backup, and check No More Ransom periodically.
-This is a prototype, not a replacement for a maintained antivirus engine.
+## Settings and data
 
-## Install and run
+All user data is in `$WAREGONE_HOME` (default `~/.waregone`): the quarantine vault, downloaded signatures, `allowlist.txt`, `sources.txt`, `events.log` and `gui.json`.
+
+| Variable | Use |
+|---|---|
+| `WAREGONE_HOME` | Change the data folder |
+| `WAREGONE_VT_API_KEY` | Turn on the VirusTotal hash lookup (only the SHA-256 is sent, never the file) |
+| `WAREGONE_ABUSECH_KEY` | Free abuse.ch Auth-Key for the MalwareBazaar hash feed |
+
+## Safety rules in the design
+
+- Waregone never runs the files that it examines.
+- Process suspend and kill are never the default. Waregone never acts on itself, its parent processes or system processes.
+- Recovery never changes the encrypted files. All output goes to a different folder.
+- Disk carving reads the image only, and refuses an output folder on the same disk.
+
+## Development
+
 ```bash
-pip install -e ".[full,dev]"     # yara-python + pefile are optional but recommended
-python -m waregone scan ~/Downloads
-python -m waregone scan C:\Users\me\Downloads --quarantine
-python -m waregone ransom-id D:\encrypted_files
-pytest -q
+QT_QPA_PLATFORM=offscreen .venv/bin/python -m pytest -q
 ```
-`scan` exits with code 1 when threats are found (handy for scripts).
 
-## Extending
-* Add hashes to `signatures/hashes.txt` (e.g. from MalwareBazaar).
-* Drop more `.yar` files into `signatures/rules/` (each rule can set `meta: score = N`).
-* Add families to `FAMILIES` in `waregone/ransomware.py`.
-
-## Ideas for v0.2
-Real-time folder watching, a desktop GUI, automatic signature updates, a VirusTotal hash lookup (with your own API key), and a canary-file ransomware tripwire.
+- Tests run offline and use only EICAR and synthetic samples.
+- The work areas and their APIs are in [docs/INTERFACES.md](docs/INTERFACES.md).
+- To add CLI commands, add a module in `waregone/commands/`.
