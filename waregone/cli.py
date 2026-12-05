@@ -14,14 +14,19 @@ COLORS = {"malicious": "\033[91m", "suspicious": "\033[93m", "clean": "\033[92m"
 
 
 def cmd_scan(a):
-    sc = Scanner(threshold=a.threshold)
+    clam = True if a.clamav else (False if a.no_clamav else None)
+    sc = Scanner(threshold=a.threshold, clamav=clam, vt=a.vt or None,
+                 max_deep_size=int(a.max_size_mb * (1 << 20)))
+    for w in sc.warnings:
+        print(f"note: {w}", file=sys.stderr)
     q = Quarantine(Path(a.vault)) if a.quarantine else None
     results, flagged = [], 0
     root = Path(a.path)
     if not root.exists():
         print(f"error: no such file or folder: {root}", file=sys.stderr)
         return 2
-    for f in sc.scan(root, exclude=(Path(a.vault),)):
+    excluded = (Path(a.vault), *(Path(e) for e in a.exclude))
+    for f in sc.scan(root, exclude=excluded, jobs=max(1, a.jobs)):
         if f.verdict == "clean" and not a.all:
             continue
         results.append(f.to_dict())
@@ -111,6 +116,16 @@ def main(argv=None):
     s.add_argument("--threshold", type=int, default=50)
     s.add_argument("--all", action="store_true", help="also list clean files")
     s.add_argument("--json", action="store_true")
+    s.add_argument("--exclude", action="append", default=[], metavar="PATH",
+                   help="skip this file or folder (repeat the flag for more)")
+    s.add_argument("--jobs", type=int, default=1, metavar="N", help="scan with N threads")
+    s.add_argument("--max-size-mb", type=float, default=64, metavar="MB",
+                   help="deep analysis (PE/ELF/archive) only for files up to this size")
+    s.add_argument("--vt", action="store_true",
+                   help="VirusTotal hash lookup (needs env WAREGONE_VT_API_KEY; sends only SHA-256)")
+    eng = s.add_mutually_exclusive_group()
+    eng.add_argument("--clamav", action="store_true", help="use ClamAV (also allows slow clamscan)")
+    eng.add_argument("--no-clamav", action="store_true", help="do not use ClamAV even if a daemon exists")
     s.set_defaults(fn=cmd_scan)
 
     q = sub.add_parser("quarantine", help="list/restore/delete quarantined files")

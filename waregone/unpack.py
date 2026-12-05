@@ -65,7 +65,7 @@ def analyze(path: Path, out_dir: Path | None = None) -> dict:
     data = Path(path).read_bytes()
     report = {"file": str(path), "size": len(data), "iocs": iocs(data),
               "base64": decode_base64_blobs(data), "xor_candidates": brute_single_byte_xor(data)}
-    if data[:2] == b"MZ" and b"UPX!" in data[:4096] and out_dir:
+    if (data[:2] == b"MZ" or data[:4] == b"\x7fELF") and b"UPX!" in data[:4096] and out_dir:
         out_dir.mkdir(parents=True, exist_ok=True)
         ok, msg = upx_unpack(path, out_dir / (Path(path).name + ".unpacked"))
         report["upx"] = {"unpacked": ok, "message": msg}

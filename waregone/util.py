@@ -2,6 +2,7 @@ from __future__ import annotations
 
 import hashlib
 import math
+import os
 from collections import Counter
 from pathlib import Path
 
@@ -29,11 +30,26 @@ def read_head(path: Path, size: int = 4 * CHUNK) -> bytes:
         return f.read(size)
 
 
+def hash_and_head(path: Path, head_size: int = 4 * CHUNK) -> tuple[str, bytes, int]:
+    """Read a file once. Return (sha256 hex, first head_size bytes, total size)."""
+    h = hashlib.sha256()
+    head = b""
+    total = 0
+    with open(path, "rb") as f:
+        for block in iter(lambda: f.read(CHUNK), b""):
+            if len(head) < head_size:
+                head += block[: head_size - len(head)]
+            h.update(block)
+            total += len(block)
+    return h.hexdigest(), head, total
+
+
 def iter_files(root: Path, exclude: tuple[Path, ...] = ()):
     """Yield regular files under root (or root itself). Symlinks are not followed.
 
     Raises FileNotFoundError when root does not exist, so a typo in a path is
-    never reported as a clean result. Paths under any `exclude` folder are skipped.
+    never reported as a clean result. Paths under any `exclude` path are skipped,
+    and excluded folders are not entered.
     """
     root = Path(root)
     if not root.exists():
@@ -41,12 +57,19 @@ def iter_files(root: Path, exclude: tuple[Path, ...] = ()):
     if root.is_file():
         yield root
         return
-    excl = tuple(Path(e).resolve() for e in exclude)
-    for p in root.rglob("*"):
-        if not p.is_file() or p.is_symlink():
-            continue
+    excl = {os.path.realpath(e) for e in exclude}
+
+    def excluded(p: str) -> bool:
+        rp = os.path.realpath(p)
+        return any(rp == e or rp.startswith(e + os.sep) for e in excl)
+
+    for dirpath, dirnames, filenames in os.walk(root, followlinks=False):
         if excl:
-            rp = p.resolve()
-            if any(rp == e or e in rp.parents for e in excl):
+            dirnames[:] = [d for d in dirnames if not excluded(os.path.join(dirpath, d))]
+        for fn in filenames:
+            p = os.path.join(dirpath, fn)
+            if os.path.islink(p) or not os.path.isfile(p):
                 continue
-        yield p
+            if excl and excluded(p):
+                continue
+            yield Path(p)

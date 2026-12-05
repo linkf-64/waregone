@@ -11,7 +11,7 @@ dependencies = []
 
 [project.optional-dependencies]
 # Each feature area owns one extra. "full" = everything except the GUI.
-detect = ["yara-python>=4.5", "pefile>=2023.2.7", "pyelftools>=0.31"]
+detect = ["yara-python>=4.5", "pefile>=2023.2.7", "pyelftools>=0.31", "oletools>=0.60"]
 realtime = ["watchdog>=4.0", "psutil>=5.9"]
 recovery = []
 gui = ["PySide6>=6.6"]
