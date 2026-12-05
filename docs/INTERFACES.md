@@ -18,7 +18,8 @@ final report.
 - Do not invent facts about ransomware families or decryptors. If you are not sure, say
   "check No More Ransom" (`waregone.ransomware.NO_MORE_RANSOM`).
 - CLI: add commands only as `waregone/commands/<area>.py` with `register(subparsers)`
-  (see `waregone/commands/__init__.py`). Do not edit `waregone/cli.py`.
+  (see `waregone/commands/__init__.py`). Do not edit `waregone/cli.py`, except: the detect
+  area may change `cmd_scan`, `cmd_unpack` and their argument parsers.
 - `pyproject.toml`: the extras `detect`, `realtime`, `recovery`, `gui` already exist. Edit
   only the line of your own extra.
 - Docs: write `docs/<area>.md` in ASD-STE100 Simplified Technical English. Do not edit
@@ -34,7 +35,7 @@ final report.
 | recovery | `waregone/ransomware.py`, `waregone/recovery/`, `waregone/commands/recovery.py` | all |
 | gui | `waregone/gui/`, `waregone/commands/gui.py` | all |
 
-`waregone/quarantine.py` and `waregone/cli.py` are frozen.
+`waregone/quarantine.py` is frozen. `waregone/cli.py` is frozen except the detect exception above.
 
 ## Existing API (stable, phase 0)
 
