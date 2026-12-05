@@ -1,5 +1,5 @@
 rule EICAR_Test_File {
-  meta: score = 100 description = "Standard AV test file"
+  meta: score = 100 description = "Standard AV test file" full_context = "any"
   strings:
     // The full 68-byte EICAR string, at the start of the file. A file that only
     // mentions the name "EICAR-STANDARD-..." must not match.
@@ -17,7 +17,7 @@ rule Ransomware_Shadow_Copy_Deletion {
 }
 
 rule Ransom_Note_Language {
-  meta: score = 30
+  meta: score = 30 full_context = "text,script"
   strings:
     $a = "your files have been encrypted" nocase
     $b = "bitcoin" nocase
