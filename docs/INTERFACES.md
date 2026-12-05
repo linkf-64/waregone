@@ -142,3 +142,51 @@ from waregone.system.antimonitor import static_hits, probe                    # 
 ```
 The scanner calls `masquerade.file_hits` and `antimonitor.static_hits` for every file, and loads
 `vulnerable_drivers.txt` (LOLDrivers, from `waregone update`).
+
+---
+
+# v0.4 work areas (kernel sensor, window evasion, Windows readiness)
+
+The global rules at the top of this file still apply (Python >= 3.10, offline tests, no real
+malware, guarded optional imports, no destructive defaults, ASD-STE100 docs, no README edits,
+no sudo, commit messages end with the Co-Authored-By line).
+
+## Sensor API (phase 0, frozen: waregone/sensor/{__init__,base,events,analysis}.py, commands/sensor.py)
+
+```python
+from waregone.sensor import open_sensor, available_backends, KernelSensor, SensorEvent, SensorUnavailable
+class KernelSensor:                          # waregone/sensor/base.py
+    name: str
+    @classmethod
+    def available(cls) -> tuple[bool, str]   # fast; no root -> (False, "needs root") etc.
+    def __init__(self, **options)
+    def start(self, on_event) -> None        # runs self._run(emit) in a daemon thread
+    def stop(self, timeout=10.0) -> None     # sets self._stop, calls self._shutdown(), joins
+    running: bool
+    # subclasses implement: available(), _run(emit), _shutdown()
+SensorEvent(kind, pid, ppid, name, path, detail, severity, time, uid, cmdline, evidence, source)
+# raw kinds a backend emits: process_start (pid, ppid, name, path=exe, cmdline, uid), process_exit,
+#   module_load / module_unload (name = module name), driver_load (name, path), image_load,
+#   memfd_create, ptrace (evidence: target pid, request), bpf_load (evidence: prog type/name),
+#   kill (evidence: target, signal), setuid, file_open, info, error
+```
+Backends are loaded by name in `waregone/sensor/__init__.py`:
+- Linux:   `waregone.sensor.linux_ebpf.BpftraceSensor`, `BccSensor`
+- Windows: `waregone.sensor.windows_etw.EtwSensor`, `SysmonSensor`
+
+`analysis.Analyzer` adds findings (suspicious_exec, memfd_exec, hidden_process, hidden_module,
+rootkit_behavior) from raw events. Backends may emit their own findings too (for example
+rootkit_behavior for a ptrace into a system process, or a kill of a security tool).
+
+## Ownership (v0.4)
+
+| Area | Owns (create/edit) |
+|---|---|
+| sensor-linux | `waregone/sensor/linux_ebpf.py`, `waregone/sensor/bpf/` (bpftrace/bcc programs), `tests/test_sensor_linux_*.py`, `docs/sensor-linux.md` |
+| sensor-windows | `waregone/sensor/windows_etw.py` (+ helper modules `waregone/sensor/windows_*.py`), `tests/test_sensor_windows_*.py`, `docs/sensor-windows.md` |
+| window-evasion | `waregone/system/antimonitor.py`, `waregone/system/names.py`, new `waregone/system/decoywin.py`, `tests/test_system_window_*.py`, the anti-monitoring section of `docs/system.md` |
+| windows-ready | Windows code paths in `waregone/realtime/`, `waregone/recovery/snapshots.py`, `waregone/system/kernel_windows.py`, `waregone/system/masquerade.py` (Windows parts only), `waregone/gui/` (tray, paths), `waregone/detect/clamav.py`; new `waregone/commands/selftest.py`, `scripts/windows-selftest.ps1`, `docs/windows-testing.md`, `tests/test_windows_*.py` |
+
+Do not rename existing functions (other modules import them, e.g. analysis.py uses
+`masquerade._linux_proc` and `masquerade._windows_proc`). Phase-0 sensor files and
+`pyproject.toml` are frozen: report any needed change in your final report instead.
