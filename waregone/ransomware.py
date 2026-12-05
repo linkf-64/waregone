@@ -35,6 +35,8 @@ FAMILIES = [
            "Emsisoft STOP/Djvu decryptor (works for offline-key victims only). See No More Ransom."),
     Family("GandCrab", (".gdcb", ".crab", ".krab"), ("GDCB-DECRYPT.txt", "KRAB-DECRYPT.txt"), (b"GANDCRAB",),
            "Bitdefender GandCrab decryptor (most versions). See No More Ransom."),
+    # ".mp3" is a real TeslaCrypt extension, but it is in AMBIGUOUS_EXT: it only counts
+    # on a double extension such as "photo.jpg.mp3", never on a normal music file.
     Family("TeslaCrypt", (".vvv", ".ccc", ".micro", ".xxx", ".ttt", ".mp3"), ("help_recover_instructions",),
            (b"TeslaCrypt",), "Master key was released; ESET TeslaCrypt decryptor."),
     Family("Shade/Troldesh", (".xtbl", ".ytbl", ".breaking_bad", ".heisenberg", ".better_call_saul", ".no_more_ransom"),
@@ -51,7 +53,10 @@ FAMILIES = [
            "Some LockBit 3.0 keys were seized in 2024; check No More Ransom for the current tool."),
 ]
 
-DJVU_EXT = re.compile(r"\.[a-z]{4}$")
+# Extensions that normal files also use. They count only on a double extension.
+AMBIGUOUS_EXT = {".mp3"}
+# STOP/Djvu appends a random 4-letter extension (e.g. "photo.jpg.qwer").
+DJVU_EXT = re.compile(r"\.[a-z0-9]{2,5}\.[a-z]{4}$")
 
 
 def identify(root: Path) -> dict:
@@ -59,27 +64,42 @@ def identify(root: Path) -> dict:
     ext_counts: dict[str, int] = {}
     notes: list[Path] = []
     scores: dict[str, int] = {}
+    errors: list[str] = []
+    djvu_like = 0
     for p in iter_files(Path(root)):
         ext = p.suffix.lower()
         ext_counts[ext] = ext_counts.get(ext, 0) + 1
         lname = p.name.lower()
+        double_ext = len(p.suffixes) >= 2
+        if DJVU_EXT.search(lname):
+            djvu_like += 1
         for fam in FAMILIES:
-            if ext and ext in fam.extensions:
+            if ext and ext in fam.extensions and (ext not in AMBIGUOUS_EXT or double_ext):
                 scores[fam.name] = scores.get(fam.name, 0) + 1
             if any(lname == n.lower() or lname.startswith(n.lower()) for n in fam.note_names):
                 notes.append(p)
                 scores[fam.name] = scores.get(fam.name, 0) + 25
-        if lname.endswith((".txt", ".html", ".hta")) and p.stat().st_size < 200_000:
-            text = p.read_bytes()
+        if lname.endswith((".txt", ".html", ".hta")):
+            try:
+                if p.stat().st_size >= 200_000:
+                    continue
+                text = p.read_bytes().lower()
+            except OSError as e:
+                errors.append(f"{p}: {e}")
+                continue
             for fam in FAMILIES:
-                if any(m.lower() in text.lower() for m in fam.note_markers):
+                if any(m.lower() in text for m in fam.note_markers):
                     scores[fam.name] = scores.get(fam.name, 0) + 10
+    # STOP/Djvu: a "_readme.txt" note plus many files with an added 4-letter extension.
+    if "STOP/Djvu" in scores and djvu_like:
+        scores["STOP/Djvu"] += djvu_like
     ranked = sorted(scores.items(), key=lambda kv: -kv[1])
     by_name = {f.name: f for f in FAMILIES}
     return {
         "candidates": [{"family": n, "score": s, "decryptor": by_name[n].decryptor} for n, s in ranked],
         "ransom_notes": sorted({str(n) for n in notes}),
         "top_extensions": sorted(ext_counts.items(), key=lambda kv: -kv[1])[:5],
+        "errors": errors,
         "next_steps": [
             f"Upload a ransom note and one encrypted file to ID Ransomware: {ID_RANSOMWARE}",
             f"Search for a free decryptor: {NO_MORE_RANSOM}",

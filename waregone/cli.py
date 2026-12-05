@@ -17,7 +17,11 @@ def cmd_scan(a):
     sc = Scanner(threshold=a.threshold)
     q = Quarantine(Path(a.vault)) if a.quarantine else None
     results, flagged = [], 0
-    for f in sc.scan(Path(a.path)):
+    root = Path(a.path)
+    if not root.exists():
+        print(f"error: no such file or folder: {root}", file=sys.stderr)
+        return 2
+    for f in sc.scan(root, exclude=(Path(a.vault),)):
         if f.verdict == "clean" and not a.all:
             continue
         results.append(f.to_dict())
@@ -29,9 +33,16 @@ def cmd_scan(a):
             for r in f.reasons:
                 print(f"               - {r}")
         if q and f.verdict == "malicious":
-            qid = q.add(Path(f.path), f.reasons, f.sha256)
-            if not a.json:
-                print(f"               -> quarantined as {qid}")
+            try:
+                qid = q.add(Path(f.path), f.reasons, f.sha256)
+            except OSError as e:
+                results[-1]["quarantine_error"] = str(e)
+                if not a.json:
+                    print(f"               -> could not quarantine: {e}")
+            else:
+                results[-1]["quarantine_id"] = qid
+                if not a.json:
+                    print(f"               -> quarantined as {qid}")
     if a.json:
         print(json.dumps(results, indent=2))
     elif not flagged:
@@ -41,6 +52,12 @@ def cmd_scan(a):
 
 def cmd_quarantine(a):
     q = Quarantine(Path(a.vault))
+    if a.action in ("restore", "delete") and not a.id:
+        print(f"error: 'quarantine {a.action}' needs an ID (see 'quarantine list')", file=sys.stderr)
+        return 2
+    if a.action != "list" and not q.exists(a.id):
+        print(f"error: no quarantined item with ID {a.id}", file=sys.stderr)
+        return 2
     if a.action == "list":
         for m in q.list():
             print(f"{m['id']}  {m['quarantined_at']}  {m['original_path']}")
@@ -53,6 +70,9 @@ def cmd_quarantine(a):
 
 
 def cmd_ransom_id(a):
+    if not Path(a.path).exists():
+        print(f"error: no such file or folder: {a.path}", file=sys.stderr)
+        return 2
     print(json.dumps(ransomware.identify(Path(a.path)), indent=2))
     return 0
 
@@ -116,8 +136,35 @@ def main(argv=None):
     u.add_argument("--out", help="folder for unpacked output")
     u.set_defaults(fn=cmd_unpack)
 
+    _load_plugin_commands(sub)
+
     a = p.parse_args(argv)
     return a.fn(a)
+
+
+def _load_plugin_commands(sub) -> None:
+    """Load every module in waregone/commands/ that defines register(subparsers).
+
+    Each feature area adds its subcommands in its own file, so cli.py does not change.
+    A module that fails to import (for example, a missing optional dependency) is
+    skipped with a note on stderr; the other commands still work.
+    """
+    import importlib
+    import pkgutil
+
+    from . import commands
+
+    for info in sorted(pkgutil.iter_modules(commands.__path__), key=lambda m: m.name):
+        if info.name.startswith("_"):
+            continue
+        try:
+            mod = importlib.import_module(f"{commands.__name__}.{info.name}")
+        except ImportError as e:
+            print(f"note: '{info.name}' commands not available ({e})", file=sys.stderr)
+            continue
+        register = getattr(mod, "register", None)
+        if register is not None:
+            register(sub)
 
 
 if __name__ == "__main__":

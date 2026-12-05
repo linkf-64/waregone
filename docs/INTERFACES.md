@@ -1,0 +1,127 @@
+# Waregone v0.2 – work areas and interfaces
+
+Four work areas are built at the same time, each on its own branch. This file is the
+contract between them. Do not change a signature in this file without a note in your
+final report.
+
+## Global rules (all areas)
+
+- Python >= 3.10. No backslashes inside f-string `{...}` expressions.
+- Waregone never executes the files it inspects. Static analysis only.
+- Tests: pytest, offline, no real malware. Use EICAR (`waregone.scanner.EICAR`) and
+  synthetic samples built at runtime. Any network feature is opt-in and mocked in tests.
+- Optional dependencies are imported lazily or guarded (`try: import x except ImportError`).
+  The core (`pip install -e .` with no extras) must still import and run.
+- Destructive actions (delete, kill process, overwrite) are never the default. They need
+  an explicit flag or a user confirmation in the GUI.
+- Recovery never modifies the encrypted originals. Output always goes to a separate folder.
+- Do not invent facts about ransomware families or decryptors. If you are not sure, say
+  "check No More Ransom" (`waregone.ransomware.NO_MORE_RANSOM`).
+- CLI: add commands only as `waregone/commands/<area>.py` with `register(subparsers)`
+  (see `waregone/commands/__init__.py`). Do not edit `waregone/cli.py`.
+- `pyproject.toml`: the extras `detect`, `realtime`, `recovery`, `gui` already exist. Edit
+  only the line of your own extra.
+- Docs: write `docs/<area>.md` in ASD-STE100 Simplified Technical English. Do not edit
+  README.md (it is merged at the end).
+- Tests go in `tests/test_<area>_*.py`. All existing tests must still pass.
+
+## File ownership
+
+| Area | Owns (create/edit) | May read |
+|---|---|---|
+| detect | `waregone/scanner.py`, `waregone/unpack.py`, `waregone/util.py`, `waregone/detect/`, `waregone/signatures/`, `waregone/commands/detect.py` | all |
+| realtime | `waregone/realtime/`, `waregone/commands/realtime.py` | all |
+| recovery | `waregone/ransomware.py`, `waregone/recovery/`, `waregone/commands/recovery.py` | all |
+| gui | `waregone/gui/`, `waregone/commands/gui.py` | all |
+
+`waregone/quarantine.py` and `waregone/cli.py` are frozen.
+
+## Existing API (stable, phase 0)
+
+```python
+from waregone.scanner import Scanner, Finding, EICAR
+sc = Scanner(hash_db=..., rules_dir=..., threshold=50)
+sc.scan_file(path: Path) -> Finding
+sc.scan(root: Path, exclude: tuple[Path, ...] = ()) -> Iterator[Finding]  # FileNotFoundError if root missing
+# Finding: path: str, sha256: str, score: int, verdict: "clean"|"suspicious"|"malicious"|"error",
+#          reasons: list[str], .to_dict()
+
+from waregone.quarantine import Quarantine, DEFAULT_VAULT
+q = Quarantine(vault); q.add(path, reasons, sha256) -> qid; q.list() -> Iterator[dict]
+q.restore(qid, dest=None) -> Path; q.delete(qid); q.exists(qid) -> bool
+
+from waregone import ransomware
+ransomware.identify(root) -> dict   # keys: candidates[{family,score,decryptor}], ransom_notes,
+                                    #       top_extensions, errors, next_steps
+ransomware.recover_xor_key(original: bytes, encrypted: bytes) -> bytes | None
+ransomware.decrypt_folder(key, enc_dir, out_dir, appended_ext=None) -> list[dict]
+```
+
+## New API – detect
+
+`Scanner` and `Finding` keep their current signatures (new keyword arguments with defaults
+are allowed). New:
+
+```python
+from waregone.detect.updates import update_signatures
+update_signatures(dest: Path | None = None, sources: list[str] | None = None,
+                  progress: Callable[[str], None] | None = None) -> dict  # {"rules": n, "hashes": n, "errors": [...]}
+```
+
+## New API – realtime
+
+```python
+from waregone.realtime import Monitor, Event
+@dataclass
+class Event:
+    kind: str        # "malware" | "mass_encryption" | "canary_touched" | "error" | "info"
+    path: str
+    detail: str
+    time: float      # time.time()
+    pid: int | None = None
+    process: str | None = None
+    action: str = "alerted"   # "alerted" | "quarantined" | "process_suspended" | "process_killed"
+
+m = Monitor(paths: list[Path], on_event: Callable[[Event], None],
+            scanner: Scanner | None = None, canaries: bool = True,
+            response: str = "alert",          # "alert" | "suspend" | "kill"
+            quarantine: Quarantine | None = None)
+m.start() -> None      # non-blocking, background thread(s)
+m.stop() -> None       # removes canary files it created
+m.running -> bool
+```
+`on_event` can be called from a background thread. The GUI must marshal to the Qt thread.
+
+## New API – recovery
+
+```python
+from waregone.recovery import plan, RecoveryPlan
+plan(enc_dir: Path) -> RecoveryPlan
+# RecoveryPlan dataclass: family_candidates: list[dict] (from ransomware.identify),
+#   snapshots: list[Snapshot], salvageable: list[str], breakable: bool | None,
+#   decryptors: list[DecryptorInfo], steps: list[str], .to_dict()
+
+from waregone.recovery.snapshots import list_snapshots, restore_from_snapshot, Snapshot
+list_snapshots(path: Path) -> list[Snapshot]   # Snapshot: id, source ("vss"|"btrfs"|"zfs"|"lvm"|"timeshift"|"snapper"), created: str, root: str
+restore_from_snapshot(snap: Snapshot, rel_path: Path, out_dir: Path) -> list[Path]
+
+from waregone.recovery.salvage import salvage_file, SalvageResult
+salvage_file(enc: Path, out_dir: Path) -> SalvageResult   # recovered_bytes, total_bytes, output, method, notes
+
+from waregone.recovery.breakers import try_all, BreakResult
+try_all(original: bytes, encrypted: bytes) -> BreakResult | None   # BreakResult: method, key: bytes, params: dict
+# and BreakResult.decrypt(data: bytes) -> bytes
+
+from waregone.recovery.decryptors import recommend, DecryptorInfo
+recommend(family: str) -> list[DecryptorInfo]   # name, vendor, url, notes
+```
+
+## New API – gui
+
+```python
+from waregone.gui import run
+run(argv: list[str] | None = None) -> int     # `waregone gui` command
+```
+The GUI uses only the public APIs above. While other areas are not merged, the GUI must
+degrade cleanly: wrap `from waregone.realtime import ...` and `from waregone.recovery import ...`
+in try/except ImportError and show "not available" for that tab.

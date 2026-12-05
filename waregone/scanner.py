@@ -17,9 +17,12 @@ try:  # optional dependency
 except ImportError:  # pragma: no cover
     pefile = None
 
-PKG_ROOT = Path(__file__).resolve().parent.parent
-DEFAULT_HASHES = PKG_ROOT / "signatures" / "hashes.txt"
-DEFAULT_RULES = PKG_ROOT / "signatures" / "rules"
+SIG_DIR = Path(__file__).resolve().parent / "signatures"
+DEFAULT_HASHES = SIG_DIR / "hashes.txt"
+DEFAULT_RULES = SIG_DIR / "rules"
+
+# Full 68-byte EICAR test string, built in two parts so this source file does not match.
+EICAR = b"X5O!P%@AP[4\\PZX54(P^)7CC)7}$" + b"EICAR-STANDARD-ANTIVIRUS-TEST-FILE!$H+H*"
 
 # Imports commonly abused for injection, keylogging or anti-analysis.
 SUSPICIOUS_IMPORTS = {
@@ -85,7 +88,12 @@ class Scanner:
         head = read_head(path)
 
         if self.rules is not None:
-            for m in self.rules.match(data=head):
+            try:
+                matches = self.rules.match(data=head, timeout=60)
+            except Exception as e:  # yara.Error, yara.TimeoutError
+                f.reasons.append(f"YARA scan failed: {e}")
+                matches = []
+            for m in matches:
                 sev = int(m.meta.get("score", 60))
                 f.add(sev, f"YARA: {m.rule}")
         else:
@@ -109,7 +117,7 @@ class Scanner:
 
     def _builtin_signatures(self, head: bytes, f: Finding):
         # Fallback when yara-python is not installed: EICAR test signature.
-        if b"EICAR-STANDARD-ANTIVIRUS-TEST-FILE" in head:
+        if head.startswith(EICAR) and len(head) <= 128:
             f.add(100, "Signature: EICAR test file")
 
     def _pe_heuristics(self, path: Path, head: bytes, f: Finding):
@@ -124,7 +132,8 @@ class Scanner:
             for s in pe.sections:
                 ent = s.get_entropy()
                 if ent > 7.2 and s.SizeOfRawData > 1024:
-                    f.add(15, f"High-entropy section {s.Name.rstrip(b'\\0').decode(errors='replace')} ({ent:.2f})")
+                    name = s.Name.rstrip(b"\0").decode(errors="replace")
+                    f.add(15, f"High-entropy section {name} ({ent:.2f})")
             hits = set()
             for entry in getattr(pe, "DIRECTORY_ENTRY_IMPORT", []):
                 for imp in entry.imports:
@@ -139,8 +148,12 @@ class Scanner:
             if hits:
                 f.add(min(40, 10 * len(hits)), "Suspicious API names: " + ", ".join(hits))
 
-    def scan(self, root: Path):
-        for p in iter_files(Path(root)):
+    def scan(self, root: Path, exclude: tuple[Path, ...] = ()):
+        """Scan a file or folder. Waregone's own signature folder is always skipped.
+
+        Raises FileNotFoundError if root does not exist.
+        """
+        for p in iter_files(Path(root), exclude=(SIG_DIR, *exclude)):
             try:
                 yield self.scan_file(p)
             except (PermissionError, OSError) as e:

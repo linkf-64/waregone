@@ -34,20 +34,32 @@ class Quarantine:
         os.remove(path)
         return qid
 
+    @staticmethod
+    def _valid(qid: str | None) -> bool:
+        return bool(qid) and len(qid) == 12 and all(c in "0123456789abcdef" for c in qid)
+
+    def exists(self, qid: str | None) -> bool:
+        return self._valid(qid) and (self.vault / f"{qid}.json").exists()
+
     def list(self):
         for m in sorted(self.vault.glob("*.json")):
             yield json.loads(m.read_text())
 
     def restore(self, qid: str, dest: Path | None = None) -> Path:
+        if not self.exists(qid):
+            raise KeyError(f"no quarantined item with ID {qid}")
         meta = json.loads((self.vault / f"{qid}.json").read_text())
         dest = Path(dest or meta["original_path"])
         if dest.exists():
             raise FileExistsError(dest)
+        dest.parent.mkdir(parents=True, exist_ok=True)
         dest.write_bytes(_xor((self.vault / f"{qid}.bin").read_bytes()))
         (self.vault / f"{qid}.bin").unlink()
         (self.vault / f"{qid}.json").unlink()
         return dest
 
     def delete(self, qid: str):
+        if not self._valid(qid):
+            raise KeyError(f"invalid quarantine ID {qid}")
         for ext in (".bin", ".json"):
             (self.vault / f"{qid}{ext}").unlink(missing_ok=True)

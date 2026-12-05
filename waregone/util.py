@@ -1,3 +1,5 @@
+from __future__ import annotations
+
 import hashlib
 import math
 from collections import Counter
@@ -27,10 +29,24 @@ def read_head(path: Path, size: int = 4 * CHUNK) -> bytes:
         return f.read(size)
 
 
-def iter_files(root: Path):
+def iter_files(root: Path, exclude: tuple[Path, ...] = ()):
+    """Yield regular files under root (or root itself). Symlinks are not followed.
+
+    Raises FileNotFoundError when root does not exist, so a typo in a path is
+    never reported as a clean result. Paths under any `exclude` folder are skipped.
+    """
+    root = Path(root)
+    if not root.exists():
+        raise FileNotFoundError(f"No such file or folder: {root}")
     if root.is_file():
         yield root
         return
+    excl = tuple(Path(e).resolve() for e in exclude)
     for p in root.rglob("*"):
-        if p.is_file() and not p.is_symlink():
-            yield p
+        if not p.is_file() or p.is_symlink():
+            continue
+        if excl:
+            rp = p.resolve()
+            if any(rp == e or e in rp.parents for e in excl):
+                continue
+        yield p
