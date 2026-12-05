@@ -77,7 +77,7 @@ _BY_FAMILY: dict[str, list[DecryptorInfo]] = {
         verified=False)],
     "black basta": [DecryptorInfo(
         "Black Basta Buster", "SRLabs", "https://github.com/srlabs/black-basta-buster",
-        "Research tool for some versions only. Check the project page.", verified=False)],
+        "Research tool for some versions only. Check the project page.")],
 }
 
 

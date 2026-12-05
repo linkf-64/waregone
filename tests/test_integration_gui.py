@@ -1,0 +1,89 @@
+"""Integration: the GUI against the real realtime and recovery modules (not fakes)."""
+import os
+import time
+from pathlib import Path
+
+import pytest
+
+pytest.importorskip("PySide6")
+pytest.importorskip("watchdog")
+os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
+
+from PySide6.QtCore import QEventLoop, QTimer  # noqa: E402
+from PySide6.QtWidgets import QApplication  # noqa: E402
+
+from waregone import ransomware  # noqa: E402
+from waregone.scanner import EICAR  # noqa: E402
+
+
+def _wait(cond, secs):
+    end = time.time() + secs
+    while time.time() < end and not cond():
+        loop = QEventLoop()
+        QTimer.singleShot(50, loop.quit)
+        loop.exec()
+    return cond()
+
+
+@pytest.fixture
+def window(tmp_path, monkeypatch):
+    monkeypatch.setenv("WAREGONE_HOME", str(tmp_path / "home"))
+    import waregone.gui.dialogs as dialogs
+    errors = []
+    monkeypatch.setattr(dialogs, "error", lambda _w, t, m: errors.append((t, m)))
+    monkeypatch.setattr(dialogs, "confirm", lambda *a, **k: True)
+    QApplication.instance() or QApplication([])
+    from waregone.gui.mainwindow import MainWindow
+    w = MainWindow()
+    w.errors = errors
+    yield w
+    w.realtime.shutdown()
+    w.deleteLater()
+
+
+def test_gui_realtime_with_real_monitor(window, tmp_path):
+    rt = window.realtime
+    assert rt.available
+    watch = tmp_path / "watch"
+    watch.mkdir()
+    rt.paths.addItem(str(watch))
+    rt.auto_q.setChecked(True)
+    rt.canaries.setChecked(True)
+    assert rt.start_protection()
+    assert _wait(lambda: rt.running, 10)
+    (watch / "eicar.com").write_bytes(EICAR)
+    assert _wait(lambda: rt.event_count() >= 1 and not (watch / "eicar.com").exists(), 15)
+    rt.stop_protection()
+    assert _wait(lambda: not rt.running and not rt.busy, 10)
+    assert not any("canary" in p.name for p in watch.iterdir())
+
+
+def test_gui_recovery_break_uses_real_breakers(window, tmp_path):
+    rp = window.recovery
+    assert rp._api and rp._api.breakers
+    enc, out = tmp_path / "enc", tmp_path / "out"
+    enc.mkdir()
+    key = b"K3y!xyz"
+    pdf = b"%PDF-1.7\n" + os.urandom(3000)
+    png = b"\x89PNG\r\n\x1a\n" + os.urandom(2000)
+    (enc / "a.pdf.wncry").write_bytes(ransomware.xor_decrypt(pdf, key))
+    (enc / "b.png.wncry").write_bytes(ransomware.xor_decrypt(png, key))
+    (enc / "@Please_Read_Me@.txt").write_text("your files have been encrypted! Wana Decrypt0r")
+    orig = tmp_path / "a.pdf"
+    orig.write_bytes(pdf)
+
+    rp.enc_edit.setText(str(enc))
+    assert rp.analyze()
+    assert _wait(lambda: rp.plan_result is not None and rp._worker is None, 30)
+
+    rp.out_edit.setText(str(enc))
+    assert rp.break_crypto() is False  # output = encrypted folder is refused
+
+    rp.out_edit.setText(str(out))
+    rp.orig_edit.setText(str(orig))
+    rp.pair_edit.setText(str(enc / "a.pdf.wncry"))
+    assert rp.break_crypto()
+    assert _wait(lambda: (out / "b.png").exists() and rp._worker is None, 30)
+    assert (out / "b.png").read_bytes() == png
+    # The ransom note does not have the appended extension, so it is not "decrypted".
+    assert sorted(p.name for p in out.rglob("*") if p.is_file()) == ["a.pdf", "b.png"]

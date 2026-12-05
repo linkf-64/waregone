@@ -403,15 +403,32 @@ class RecoveryPage(Page):
         def task(ctx: TaskContext):
             a, b = orig.read_bytes(), pair.read_bytes()
             if api and api.breakers:
-                r = api.breakers.try_all(a, b)
+                br = api.breakers
+                r = br.try_all(a, b)
+                # One pair cannot prove keystream reuse. Try it as an unconfirmed candidate:
+                # decrypt_files() then keeps only outputs that pass a file-magic check.
+                if r is None and hasattr(br, "keystream_candidate"):
+                    r = br.keystream_candidate(a, b)
                 if r is None:
                     return ["No weak scheme found. This looks like strong encryption: it cannot be "
                             f"broken without the key. Check {ransomware.NO_MORE_RANSOM}"]
-                ctx.item(f"Found weak scheme: {getattr(r, 'method', '?')}")
+                ctx.item(f"Found weak scheme: {getattr(r, 'method', '?')}"
+                         + ("" if getattr(r, "verified", True) else " (unconfirmed)"))
+                if hasattr(br, "decrypt_files"):
+                    res = br.decrypt_files(r, enc, out, ext)
+                    kept = [x for x in res if x.get("status") in ("ok", "unverified", "partial")]
+                    lines = [f"Decrypted {len(kept)}/{len(res)} file(s) into {out}."]
+                    lines += [f"{x['status']}: {x['file']}" for x in res
+                              if x.get("status") not in ("ok", "unverified")]
+                    if getattr(r, "note", ""):
+                        lines.append(r.note)
+                    return lines
                 done = 0
                 for p in iter_files(enc):
                     if ctx.cancelled:
                         return ["Cancelled."]
+                    if ext and not p.name.lower().endswith(ext.lower()):
+                        continue
                     name = ransomware.original_name(p, ext)
                     dest = out / p.relative_to(enc).parent / name
                     dest.parent.mkdir(parents=True, exist_ok=True)
