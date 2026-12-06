@@ -12,6 +12,13 @@ from .theme import apply_theme, make_icon
 
 def run_app(argv: list[str] | None = None) -> int:
     """Create the QApplication and window, run the event loop, return the exit code."""
+    if sys.platform == "win32":
+        # Own taskbar identity and a proper name in tray notifications (not "python.exe").
+        try:
+            import ctypes
+            ctypes.windll.shell32.SetCurrentProcessExplicitAppUserModelID("Waregone.Waregone")  # type: ignore[attr-defined]
+        except Exception:
+            pass
     app = QApplication.instance() or QApplication(list(argv) if argv is not None else sys.argv)
     app.setApplicationName("Waregone")
     app.setWindowIcon(make_icon())

@@ -93,7 +93,10 @@ class Monitor:
             roots = []
             for p in self.paths:
                 if p.is_dir():
-                    roots.append(os.path.normcase(os.path.abspath(p)))
+                    # Keep the real letter case: normcase lower-cases on Windows and the
+                    # event paths shown to the user would be lower case. Comparisons
+                    # normalize on their own (_ignored, attribution, canaries).
+                    roots.append(os.path.abspath(p))
                 else:
                     self._emit(Event("error", str(p), "watch path is not a folder: skipped", time.time()))
             if not roots:

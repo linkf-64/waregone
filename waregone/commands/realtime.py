@@ -67,8 +67,10 @@ def run(a) -> int:
         print(f"error: realtime extras missing: {e}", file=sys.stderr)
         return 2
     from ..quarantine import Quarantine
+    from ..realtime.events import console_setup
     from ..scanner import Scanner
 
+    console_setup()
     paths = [Path(p).expanduser() for p in a.paths]
     for p in paths:
         if not p.is_dir():
@@ -99,10 +101,12 @@ def run(a) -> int:
     mon = Monitor(paths, on_event, scanner=Scanner(), canaries=not a.no_canaries,
                   response=a.response, quarantine=q, threshold=a.threshold)
     stop = threading.Event()
-    try:
-        signal.signal(signal.SIGTERM, lambda *_: stop.set())
-    except (ValueError, OSError):
-        pass
+    # SIGBREAK = Ctrl+Break and console close on Windows (SIGTERM is never sent there).
+    for name in ("SIGTERM", "SIGBREAK"):
+        try:
+            signal.signal(getattr(signal, name), lambda *_: stop.set())
+        except (AttributeError, ValueError, OSError):
+            pass
     try:
         mon.start()
     except (ImportError, OSError) as e:

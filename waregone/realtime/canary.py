@@ -65,14 +65,53 @@ def _hide(path: Path) -> None:
         return
     try:
         import ctypes
-        ctypes.windll.kernel32.SetFileAttributesW(str(path), 0x2)  # type: ignore[attr-defined]
+        k32 = ctypes.WinDLL("kernel32", use_last_error=True)  # type: ignore[attr-defined]
+        k32.SetFileAttributesW.argtypes = [ctypes.c_wchar_p, ctypes.c_uint32]
+        k32.SetFileAttributesW.restype = ctypes.c_int
+        k32.SetFileAttributesW(str(path), 0x2)   # FILE_ATTRIBUTE_HIDDEN
     except Exception:
         pass
+
+
+def _pid_alive_windows(pid: int) -> bool:
+    """Windows without psutil: OpenProcess + exit code. (os.kill(pid, 0) would send Ctrl+C here.)"""
+    import ctypes
+    from ctypes import wintypes
+    k32 = ctypes.WinDLL("kernel32", use_last_error=True)  # type: ignore[attr-defined]
+    k32.OpenProcess.argtypes = [wintypes.DWORD, wintypes.BOOL, wintypes.DWORD]
+    k32.OpenProcess.restype = wintypes.HANDLE
+    k32.GetExitCodeProcess.argtypes = [wintypes.HANDLE, ctypes.POINTER(wintypes.DWORD)]
+    k32.CloseHandle.argtypes = [wintypes.HANDLE]
+    h = k32.OpenProcess(0x1000, False, pid)           # PROCESS_QUERY_LIMITED_INFORMATION
+    if not h:
+        return ctypes.get_last_error() == 5           # access denied: the process exists
+    try:
+        code = wintypes.DWORD()
+        return bool(k32.GetExitCodeProcess(h, ctypes.byref(code))) and code.value == 259   # STILL_ACTIVE
+    finally:
+        k32.CloseHandle(h)
+
+
+def _replace_retry(src, dst, tries: int = 5) -> None:
+    """os.replace with a short retry: on Windows an antivirus or indexer may hold the target."""
+    for i in range(tries):
+        try:
+            os.replace(src, dst)
+            return
+        except PermissionError:
+            if i == tries - 1:
+                raise
+            time.sleep(0.05 * (i + 1))
 
 
 def _pid_alive(pid: int) -> bool:
     if psutil is not None:
         return psutil.pid_exists(pid)
+    if os.name == "nt":
+        try:
+            return _pid_alive_windows(pid)
+        except Exception:
+            return True
     try:
         os.kill(pid, 0)
     except ProcessLookupError:
@@ -97,7 +136,7 @@ class CanaryManager:
     # -- manifest ----------------------------------------------------------
     def _load(self) -> list[dict]:
         try:
-            data = json.loads(self.manifest.read_text())
+            data = json.loads(self.manifest.read_text(encoding="utf-8"))
             return [e for e in data.get("entries", []) if isinstance(e, dict)]
         except (OSError, ValueError):
             return []
@@ -106,8 +145,8 @@ class CanaryManager:
         try:
             self.manifest.parent.mkdir(parents=True, exist_ok=True)
             tmp = self.manifest.with_suffix(f".{os.getpid()}.tmp")
-            tmp.write_text(json.dumps({"entries": entries}, indent=1))
-            os.replace(tmp, self.manifest)
+            tmp.write_text(json.dumps({"entries": entries}, indent=1), encoding="utf-8")
+            _replace_retry(tmp, self.manifest)
         except OSError:
             pass
 
