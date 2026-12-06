@@ -11,6 +11,9 @@ except ImportError:  # pragma: no cover
 PROTECTED_WINDOWS = frozenset({
     "system", "system idle process", "registry", "smss.exe", "csrss.exe", "wininit.exe",
     "winlogon.exe", "services.exe", "lsass.exe", "svchost.exe", "explorer.exe",
+    "lsaiso.exe", "dwm.exe", "fontdrvhost.exe", "sihost.exe", "taskhostw.exe", "ctfmon.exe",
+    "spoolsv.exe", "audiodg.exe", "msmpeng.exe", "nissrv.exe", "securityhealthservice.exe",
+    "memory compression", "secure system", "wudfhost.exe", "dllhost.exe",
 })
 PROTECTED_LINUX = frozenset({
     "init", "systemd", "kthreadd", "sshd", "xorg", "xwayland", "gnome-shell", "kwin",
@@ -35,6 +38,8 @@ def protected_reason(pid: int, name: str | None = None) -> str | None:
     """Return why ``pid`` must not be touched, or None if it may be acted on."""
     if pid <= 1:
         return f"PID {pid} is reserved"
+    if os.name == "nt" and pid == 4:
+        return "PID 4 is the Windows System process"
     if pid in _own_chain():
         return "Waregone's own process or one of its parent processes"
     if name is None and psutil is not None:

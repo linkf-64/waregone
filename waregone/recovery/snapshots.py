@@ -60,9 +60,15 @@ def _run(cmd: list[str]) -> tuple[int, str, str]:
 
     rc 127 = tool not found, rc 126 = no permission, rc 124 = timeout.
     """
+    # Windows tools print in the OEM code page (cp850, cp437 ...). A strict UTF-8 or ANSI
+    # decode could raise UnicodeDecodeError, so decode as UTF-8 with replacement. Hide the
+    # console window when Waregone runs from the GUI (pythonw).
+    kw: dict = {}
+    if sys.platform == "win32":
+        kw["creationflags"] = getattr(subprocess, "CREATE_NO_WINDOW", 0x08000000)
     try:
-        p = subprocess.run(cmd, capture_output=True, text=True, timeout=RUN_TIMEOUT,
-                           shell=False, check=False)
+        p = subprocess.run(cmd, capture_output=True, text=True, encoding="utf-8", errors="replace",
+                           timeout=RUN_TIMEOUT, shell=False, check=False, **kw)
     except FileNotFoundError:
         return 127, "", f"{cmd[0]}: not found"
     except PermissionError as e:
@@ -135,7 +141,41 @@ def parse_vssadmin(text: str) -> list[dict]:
         m = re.match(r"Shadow Copy Volume:\s*(\\\\\?\\GLOBALROOT\\Device\\\S+)", line, re.I)
         if m:
             cur["device"] = m.group(1)
-    return [d for d in out if d["device"]]
+    rows = [d for d in out if d["device"]]
+    return rows or _parse_vssadmin_any_language(text)
+
+
+_GUID_RE = re.compile(r"\{[0-9A-Fa-f]{8}-[0-9A-Fa-f-]{27}\}")
+_DEVICE_RE = re.compile(r"(\\\\\?\\GLOBALROOT\\Device\\HarddiskVolumeShadowCopy\d+)", re.I)
+_DATE_RE = re.compile(r"(\d{1,4}[./-]\d{1,2}[./-]\d{1,4}[ ,T]+\d{1,2}[:.]\d{2}.*)$")
+
+
+def _parse_vssadmin_any_language(text: str) -> list[dict]:
+    """Parse ``vssadmin list shadows`` without the English labels (German, French ...).
+
+    Uses only the parts that do not change with the language: GUIDs in braces, the
+    ``GLOBALROOT\\Device\\HarddiskVolumeShadowCopyN`` device, ``(C:)`` and a date.
+    The last GUID before a device line is the shadow copy ID.
+    """
+    out: list[dict] = []
+    guid = created = volume = ""
+    for raw in text.splitlines():
+        line = raw.strip()
+        dm = _DEVICE_RE.search(line)
+        if dm:
+            out.append({"guid": guid, "created": created, "volume": volume, "device": dm.group(1)})
+            volume = ""
+            continue
+        g = _GUID_RE.search(line)
+        if g:
+            guid = g.group(0)
+        d = _DATE_RE.search(line)
+        if d and not g:
+            created = d.group(1).strip()
+        v = re.search(r"\(([A-Za-z]:)\)\\\\\?\\Volume", line)
+        if v:
+            volume = v.group(1).upper()
+    return out
 
 
 def parse_cim_json(text: str) -> list[dict]:
@@ -150,12 +190,18 @@ def parse_cim_json(text: str) -> list[dict]:
     for d in data if isinstance(data, list) else []:
         if not isinstance(d, dict) or not d.get("DeviceObject"):
             continue
-        created = str(d.get("InstallDate") or "")
+        created = d.get("InstallDate") or ""
+        if isinstance(created, dict):                       # PowerShell 5.1 wraps some dates
+            created = created.get("DateTime") or created.get("value") or ""
+        created = str(created)
         m = re.search(r"/Date\((\d+)\)/", created)          # old PowerShell JSON date form
         if m:
             created = _iso(int(m.group(1)) / 1000)
-        # VolumeName is "\\?\Volume{guid}\\", which has no drive letter: no drive filter.
-        out.append({"guid": str(d.get("ID") or ""), "created": created, "volume": "",
+        # VolumeName is "\\?\Volume{guid}\\", which has no drive letter. The PowerShell
+        # command joins Win32_Volume and gives "Drive" (for example "C:"); it may be empty.
+        drive = str(d.get("Drive") or "").strip().upper()
+        out.append({"guid": str(d.get("ID") or ""), "created": created,
+                    "volume": drive if re.fullmatch(r"[A-Z]:", drive) else "",
                     "device": str(d["DeviceObject"])})
     return out
 
@@ -163,8 +209,9 @@ def parse_cim_json(text: str) -> list[dict]:
 def _list_vss(path: Path, notes: list[str]) -> list[Snapshot]:
     rows: list[dict] = []
     ps = ["powershell", "-NoProfile", "-NonInteractive", "-Command",
-          "Get-CimInstance Win32_ShadowCopy | Select-Object ID,InstallDate,DeviceObject,VolumeName "
-          "| ConvertTo-Json"]
+          "$v=@{}; Get-CimInstance Win32_Volume | ForEach-Object { $v[$_.DeviceID]=$_.DriveLetter }; "
+          "Get-CimInstance Win32_ShadowCopy | Select-Object ID,InstallDate,DeviceObject,VolumeName,"
+          "@{n='Drive';e={$v[$_.VolumeName]}} | ConvertTo-Json"]
     rc, out, err = _run(ps)
     if rc == 0 and out.strip():
         rows = parse_cim_json(out)
@@ -428,6 +475,18 @@ def find_snapshot(snapshot_id: str, path: Path) -> Snapshot:
                         + ", ".join(s.id for s in exact))
 
 
+def _safe_rel(rel_path, path_cls=Path):
+    """Return `rel_path` as a relative path object or raise ValueError.
+
+    Rejects anything with an anchor: "/x" (rooted, not absolute on Windows), "C:x"
+    (drive-relative), "C:/x" and UNC paths. ".." is rejected too.
+    """
+    rel = path_cls(str(rel_path).replace("\\", "/"))
+    if rel.anchor or rel.drive or rel.root or ".." in rel.parts:
+        raise ValueError("rel_path must be a relative path inside the snapshot.")
+    return rel
+
+
 def restore_from_snapshot(snap: Snapshot, rel_path: Path, out_dir: Path) -> list[Path]:
     """Copy a file or folder out of a snapshot into `out_dir` (read-only on the snapshot).
 
@@ -435,9 +494,7 @@ def restore_from_snapshot(snap: Snapshot, rel_path: Path, out_dir: Path) -> list
     Symbolic links are skipped. Existing output files are not overwritten: they get a
     numeric suffix. Returns the list of files written.
     """
-    rel = Path(str(rel_path).replace("\\", "/"))
-    if rel.is_absolute() or ".." in rel.parts or (rel.drive and not rel.drive.startswith("/")):
-        raise ValueError("rel_path must be a relative path inside the snapshot.")
+    rel = _safe_rel(rel_path)
     root = Path(snap.root)
     if not root.is_dir():
         raise SnapshotError(f"Snapshot root {snap.root} is not readable as a folder. "

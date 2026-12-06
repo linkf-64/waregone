@@ -39,9 +39,17 @@ def is_admin() -> bool:
 
 def _open_pids(max_pid: int = 1 << 18) -> set[int]:
     """PIDs that OpenProcess can open and that are still running (Windows only)."""
-    k32 = ctypes.windll.kernel32  # type: ignore[attr-defined]
+    from ctypes import wintypes
+    k32 = ctypes.WinDLL("kernel32", use_last_error=True)  # type: ignore[attr-defined]
+    # Without these types ctypes treats a HANDLE as a 32-bit int and cuts it on 64-bit Windows.
+    k32.OpenProcess.argtypes = [wintypes.DWORD, wintypes.BOOL, wintypes.DWORD]
+    k32.OpenProcess.restype = wintypes.HANDLE
+    k32.GetExitCodeProcess.argtypes = [wintypes.HANDLE, ctypes.POINTER(wintypes.DWORD)]
+    k32.GetExitCodeProcess.restype = wintypes.BOOL
+    k32.CloseHandle.argtypes = [wintypes.HANDLE]
+    k32.CloseHandle.restype = wintypes.BOOL
     found = set()
-    code = ctypes.c_ulong()
+    code = wintypes.DWORD()
     for pid in range(8, max_pid, 4):
         h = k32.OpenProcess(PROCESS_QUERY_LIMITED_INFORMATION, False, pid)
         if not h:
@@ -75,11 +83,15 @@ def hidden_processes(listed=None, opened=None) -> list[SystemFinding]:
 
 
 def _powershell_json(cmd: str, run=subprocess.run):
+    kw = {}
+    if os.name == "nt":
+        kw["creationflags"] = getattr(subprocess, "CREATE_NO_WINDOW", 0x08000000)   # no console flash
     r = run(["powershell.exe", "-NoProfile", "-NonInteractive", "-Command", cmd + " | ConvertTo-Json -Depth 3"],
-            capture_output=True, text=True, timeout=120)
-    if r.returncode != 0 or not r.stdout.strip():
+            capture_output=True, text=True, encoding="utf-8", errors="replace", timeout=120, **kw)
+    out = (r.stdout or "").lstrip("\ufeff")
+    if r.returncode != 0 or not out.strip():
         return []
-    data = json.loads(r.stdout)
+    data = json.loads(out)
     return data if isinstance(data, list) else [data]
 
 
