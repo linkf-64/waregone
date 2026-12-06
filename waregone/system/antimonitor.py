@@ -39,6 +39,65 @@ _LINUX_PROC_CHECK = re.compile(rb"\b(pgrep|pidof|ps\s+(-\w+\s+)*(aux|-e|-A))\b|/
                                rb"/proc/%d/(comm|cmdline)")
 
 
+def _wide(words) -> re.Pattern:
+    alts = []
+    for w in words:
+        alts.append(re.escape(w.encode()))
+        alts.append(re.escape(w.encode("utf-16le")))
+    return re.compile(b"|".join(alts), re.I)
+
+
+def _norm(raw: bytes) -> str:
+    if b"\0" in raw:
+        return raw.decode("utf-16le", errors="replace").lower()
+    return raw.decode(errors="replace").lower()
+
+
+_TITLE_RX = _wide(N.WINDOW_TITLES)
+_CLASS_RX = _wide(N.WINDOW_CLASSES)
+_WEAK_CLASSES = {c.lower() for c in N.WEAK_WINDOW_CLASSES}
+_FIND_APIS = (b"FindWindowA", b"FindWindowW", b"FindWindowExA", b"FindWindowExW")
+_TEXT_APIS = (b"GetWindowTextA", b"GetWindowTextW", b"GetClassNameA", b"GetClassNameW")
+_DEBUG_APIS = (b"IsDebuggerPresent", b"CheckRemoteDebuggerPresent", b"NtQueryInformationProcess",
+               b"ProcessDebugPort", b"ProcessDebugObjectHandle")
+
+
+def _has(head: bytes, apis) -> list[bytes]:
+    return [a for a in apis if a in head]
+
+
+def _window_hits(head: bytes, names: list[str]) -> list[Hit]:
+    """Window-based monitor detection. One generic API never gives points. Points come from
+    an API combined with the class or title of a process monitor."""
+    titles = sorted({_norm(m.group()) for m in _TITLE_RX.finditer(head)})
+    classes = {_norm(m.group()) for m in _CLASS_RX.finditer(head)}
+    ph_title = any(t in ("process hacker", "system informer") for t in titles)
+    classes = {c for c in classes if c not in _WEAK_CLASSES or ph_title}
+    strong_class = bool(classes)
+    find = _has(head, _FIND_APIS)
+    enum = b"EnumWindows" in head or b"EnumChildWindows" in head
+    text = _has(head, _TEXT_APIS)
+    fg = b"GetForegroundWindow" in head
+    hits: list[Hit] = []
+    if find and classes:
+        hits.append((20, "Looks for process-monitor windows by class (FindWindow + "
+                     + ", ".join(sorted(classes)) + ")"))
+    if (find or enum) and len(titles) >= 2:
+        hits.append((20 if len(titles) >= 3 else 15,
+                     "Looks for process-monitor window titles: " + ", ".join(titles)))
+    if enum and text and titles:
+        hits.append((15, "Lists all windows and reads their titles or classes, and has monitor titles"))
+    if fg and text and titles:
+        hits.append((10, "Reads the active window title and has process-monitor titles"))
+    debug = _has(head, _DEBUG_APIS)
+    strong_dbg = [a for a in debug if a != b"IsDebuggerPresent"]
+    monitor_evidence = len(names) >= 2 or strong_class or len(titles) >= 2
+    if monitor_evidence and (strong_dbg or len(debug) >= 2):
+        hits.append((15, "Debugger checks (" + ", ".join(a.decode() for a in debug)
+                     + ") together with process-monitor names (anti-analysis)"))
+    return hits
+
+
 def static_hits(head: bytes, kind: str) -> list[Hit]:
     """Anti-monitoring hits for a PE, ELF or script. Other kinds return []."""
     if kind not in ("pe", "elf", "script"):
@@ -63,6 +122,8 @@ def static_hits(head: bytes, kind: str) -> list[Hit]:
         hits.append((10, "Lists running processes (process-enumeration API)"))
     if kind == "pe" and _TASKMGR_CLASS.search(head):
         hits.append((30, "Looks for the Task Manager window (TaskManagerWindow class)"))
+    if kind == "pe":
+        hits.extend(_window_hits(head, names))
     return hits
 
 
