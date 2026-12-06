@@ -3,6 +3,7 @@ from __future__ import annotations
 
 import json
 import os
+import time
 from pathlib import Path
 from typing import Any
 
@@ -59,13 +60,23 @@ class Settings:
         """Write the file atomically. The file may hold an API key, so limit its mode."""
         try:
             self.path.parent.mkdir(parents=True, exist_ok=True)
-            tmp = self.path.with_suffix(".tmp")
+            tmp = self.path.with_name(f"{self.path.name}.{os.getpid()}.tmp")
             tmp.write_text(json.dumps(self._data, indent=2), encoding="utf-8")
-            try:
-                os.chmod(tmp, 0o600)
-            except OSError:
-                pass
-            os.replace(tmp, self.path)
+            if os.name != "nt":
+                # On Windows chmod only toggles the read-only flag; the file is protected
+                # by the NTFS permissions of the user profile folder instead.
+                try:
+                    os.chmod(tmp, 0o600)
+                except OSError:
+                    pass
+            for i in range(5):                 # a virus scanner may hold the target for a moment
+                try:
+                    os.replace(tmp, self.path)
+                    break
+                except PermissionError:
+                    if i == 4:
+                        raise
+                    time.sleep(0.05 * (i + 1))
         except OSError:
             pass  # settings are a convenience; never crash the UI for them
 

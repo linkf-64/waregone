@@ -29,7 +29,8 @@ def file_hits(name: str, path: str, kind: str, details: dict) -> list[Hit]:
     """Masquerade hits for one file. `details` is Finding.details (may hold
     "version_info" and "authenticode" from the PE analysis)."""
     hits: list[Hit] = []
-    base = name.rsplit("!", 1)[-1].rsplit("/", 1)[-1]
+    # Archive members and Windows paths may use "\\" as the separator.
+    base = name.rsplit("!", 1)[-1].replace("\\", "/").rsplit("/", 1)[-1]
     low = base.lower()
 
     if N.RLO in base:
