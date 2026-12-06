@@ -108,6 +108,30 @@ LINUX_MONITORS = ("htop", "btop", "atop", "nmon", "glances", "iotop", "gnome-sys
 LINUX_DECOYS = ("htop", "top", "btop", "atop", "nmon", "gnome-system-monitor", "plasma-systemmonitor")
 WINDOWS_DECOYS = ("Taskmgr.exe", "procexp64.exe", "ProcessHacker.exe", "perfmon.exe")
 
+# Process-monitor windows: (window class, window title, class status, tool).
+# Status "documented": class is widely listed in anti-analysis and malware reports.
+# Status "unverified": taken from memory of the tool source code. Not checked on a real
+# Windows system and not checked against a web source. Treat as best effort.
+WINDOW_MONITORS = (
+    ("TaskManagerWindow", "Task Manager", "documented", "Windows Task Manager"),
+    ("PROCEXPL", "Process Explorer", "documented", "Sysinternals Process Explorer"),
+    ("MainWindowClassName", "Process Hacker", "unverified", "Process Hacker 2.x"),
+    ("MainWindowClassName", "System Informer", "unverified", "System Informer"),
+    ("ResMon", "Resource Monitor", "unverified", "Windows Resource Monitor"),
+)
+WINDOW_TITLES = tuple(dict.fromkeys(t for _, t, _, _ in WINDOW_MONITORS))
+# Classes of debuggers (used with the debugger checks): OLLYDBG is documented.
+WINDOW_CLASSES = tuple(dict.fromkeys(c for c, _, _, _ in WINDOW_MONITORS)) + ("OLLYDBG",)
+# A class that other programs could use too: it counts only with a Process Hacker or
+# System Informer title.
+WEAK_WINDOW_CLASSES = frozenset({"MainWindowClassName", "ResMon"})
+# Decoy windows for the live test: (class, title).
+WINDOW_DECOYS = tuple((c, t) for c, t, _, _ in WINDOW_MONITORS)
+# Linux: (WM_CLASS, title). Linux malware rarely checks windows. Best effort.
+LINUX_WINDOW_DECOYS = (("gnome-system-monitor", "System Monitor"),
+                       ("plasma-systemmonitor", "System Monitor"),
+                       ("ksysguard", "KSysGuard"))
+
 RLO = "‮"   # right-to-left override: makes "exe.jpg" display as "gpj.exe"
 HOMOGLYPHS = str.maketrans({"0": "o", "1": "l", "i": "l", "|": "l", "5": "s", "$": "s", "3": "e",
                             "а": "a", "е": "e", "о": "o", "р": "p", "с": "c",
