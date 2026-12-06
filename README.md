@@ -1,4 +1,4 @@
-# Waregone v0.3
+# Waregone v0.4
 
 Waregone is a defensive toolkit for Windows and Linux. It finds malware, stops ransomware
 early, and helps you get your files back after an attack.
@@ -12,7 +12,8 @@ Waregone does static analysis only. It never runs the files that it examines.
 | Detection | Hash reputation, YARA rules, heuristics for scripts, PE and ELF files, scans inside ZIP and Office files, optional ClamAV engine, optional VirusTotal hash lookup, signature updates, allowlist | [docs/detect.md](docs/detect.md) |
 | Real-time protection | Watches folders, scans new files, finds mass encryption, uses canary (decoy) files, can suspend or kill the process that encrypts files | [docs/realtime.md](docs/realtime.md) |
 | Recovery | Identifies the ransomware family, finds free decryptors, breaks weak encryption, recovers the intact parts of partly encrypted files, restores from Shadow Copies and Linux snapshots, carves deleted originals from a disk image | [docs/recovery.md](docs/recovery.md) |
-| System check | Finds rootkits by cross-view checks (hidden processes, kernel modules, drivers, ports), known vulnerable drivers, programs that pose as system files or popular apps, and malware that hides while Task Manager or htop is open | [docs/system.md](docs/system.md) |
+| System check | Finds rootkits by cross-view checks (hidden processes, kernel modules, drivers, ports), known vulnerable drivers, programs that pose as system files or popular apps, and malware that hides while Task Manager or htop is open (decoy processes and decoy Task Manager windows) | [docs/system.md](docs/system.md) |
+| Live kernel sensor | Kernel events as they happen: eBPF on Linux (bpftrace or bcc, needs root), ETW and optional Sysmon on Windows (needs Administrator). Finds suspicious process starts, fileless programs, hidden processes and modules, code injection, unknown module and eBPF loads, and drivers from unusual folders | [docs/sensor-linux.md](docs/sensor-linux.md), [docs/sensor-windows.md](docs/sensor-windows.md) |
 | Desktop app | PySide6 window for all of the above, with a tray icon and notifications | [docs/gui.md](docs/gui.md) |
 
 ## Honest limits
@@ -20,6 +21,8 @@ Waregone does static analysis only. It never runs the files that it examines.
 - Strong modern ransomware (correct AES, RSA, ChaCha) **cannot be decrypted without the attacker's key**. No tool can do this.
 - Waregone recovers files only by these methods: a free decryptor exists, the encryption is weak, the ransomware encrypted only part of each file, a snapshot or backup exists, or the deleted originals are still on the disk.
 - If none of these apply: isolate the computer, keep the encrypted files, restore from a backup, and check [No More Ransom](https://www.nomoreransom.org/) again later.
+- The live kernel sensor uses eBPF (Linux) and ETW (Windows). An attacker with root or Administrator rights can stop or blind them. Waregone has no signed Windows kernel driver.
+- The Windows code is tested with mocks only. To test it on a real Windows PC, follow [docs/windows-testing.md](docs/windows-testing.md) (`scripts/windows-selftest.ps1`).
 - The kernel checks run in user mode. A rootkit with full kernel control can hide from them. A clean result is not proof.
 - Waregone is a prototype. It does not replace a maintained antivirus product.
 
@@ -52,6 +55,8 @@ waregone update                               # download YARA rules and hash lis
 waregone watch ~/Documents ~/Desktop          # real-time protection (Ctrl+C to stop)
 waregone recover plan /path/to/encrypted      # what can be recovered, and how
 sudo .venv/bin/waregone system --probe        # rootkits, fake system processes, Task Manager evasion
+sudo .venv/bin/waregone sensor                # live kernel events (eBPF / ETW)
+waregone selftest                             # check that every feature works on this computer
 waregone gui                                  # desktop app
 ```
 
@@ -63,7 +68,9 @@ waregone gui                                  # desktop app
 | `quarantine list \| restore ID \| delete ID` | Manage quarantined files |
 | `update` | Download signatures into `$WAREGONE_HOME/signatures` |
 | `watch PATH ...` | Real-time protection. `--response alert\|suspend\|kill` (default `alert`). `--print-service` shows a systemd or Task Scheduler file |
-| `system` | Rootkit, masquerade and anti-monitoring checks on this computer. Options: `--ports`, `--probe`, `--info`, `--json` |
+| `system` | Rootkit, masquerade and anti-monitoring checks on this computer. Options: `--ports`, `--probe`, `--split`, `--visible-windows`, `--no-decoy-windows`, `--info`, `--json` |
+| `sensor` | Live kernel event sensor. Options: `--list`, `--backend`, `--all`, `--json`, `--duration N` |
+| `selftest` | Test every feature on this computer and print PASS / FAIL / SKIP. Options: `--json`, `--probe`, `--only NAME` |
 | `ransom-id DIR` | Identify the ransomware family |
 | `recover plan DIR` | Full recovery plan |
 | `recover snapshots PATH` / `recover restore ID REL_PATH --out DIR` | Find and restore from snapshots |

@@ -115,3 +115,52 @@ def test_gui_system_check_real_process_scan(window):
     assert sp.run_check()
     assert _wait(lambda: not sp.busy and sp.report is not None, 30)
     assert sp.report.checks_run == ["processes"]
+
+
+def test_gui_live_sensor_with_fake_backend(window, monkeypatch):
+    import waregone.sensor as S
+    from waregone.sensor.base import KernelSensor
+    from waregone.sensor.events import SensorEvent
+
+    class Fake(KernelSensor):
+        name = "fake"
+
+        @classmethod
+        def available(cls):
+            return True, ""
+
+        def _run(self, emit):
+            emit(SensorEvent("process_start", 900, 1, "sshd", "/dev/shm/sshd"))   # -> suspicious_exec
+            emit(SensorEvent("process_start", 901, 1, "ls", "/usr/bin/ls"))
+            self._stop.wait()
+
+    monkeypatch.setattr(S, "_backend_classes", lambda p: [("fake", lambda: Fake)])
+    sp = window.system
+    sp._update_sensor_status()
+    assert "Available: fake" in sp.sensor_status.text()
+    assert sp.toggle_sensor() and sp.sensor_running
+    assert _wait(lambda: len(sp.sensor_events) >= 1, 10)
+    assert sp.table.item(0, 2).text().startswith("suspicious_exec") and sp.table.item(0, 1).text() == "Live kernel sensor"
+    sp.copy_selected()
+    from PySide6.QtGui import QGuiApplication
+    assert '"kind": "suspicious_exec"' in QGuiApplication.clipboard().text()
+    assert sp.toggle_sensor() is False and not sp.sensor_running
+
+
+def test_gui_sensor_unavailable_shows_reason(window, monkeypatch):
+    import waregone.sensor as S
+    from waregone.sensor.base import KernelSensor
+
+    class Off(KernelSensor):
+        name = "off"
+
+        @classmethod
+        def available(cls):
+            return False, "needs root"
+
+    monkeypatch.setattr(S, "_backend_classes", lambda p: [("off", lambda: Off)])
+    sp = window.system
+    sp._update_sensor_status()
+    assert "needs root" in sp.sensor_status.text()
+    assert sp.toggle_sensor() is False
+    assert window.errors and "needs root" in window.errors[-1][1]

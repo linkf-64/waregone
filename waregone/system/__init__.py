@@ -24,7 +24,8 @@ def _driver_hash_files() -> list[Path]:
 
 
 def run_checks(kernel: bool = True, processes: bool = True, ports: bool = False, probe: bool = False,
-               probe_seconds: float = 5.0, probe_cycles: int = 2,
+               probe_seconds: float = 5.0, probe_cycles: int = 2, probe_windows: bool = True,
+               probe_visible_windows: bool = False, probe_split: bool = False,
                progress: Callable[[str], None] | None = None) -> SystemReport:
     """Run the selected checks on this computer and return a SystemReport."""
     say = progress or (lambda _m: None)
@@ -57,7 +58,9 @@ def run_checks(kernel: bool = True, processes: bool = True, ports: bool = False,
     if probe:
         say("decoy process-monitor test")
         from . import antimonitor
-        res = antimonitor.probe(seconds=probe_seconds, cycles=probe_cycles, progress=say)
+        res = antimonitor.probe(seconds=probe_seconds, cycles=probe_cycles, progress=say,
+                                windows=probe_windows, visible_windows=probe_visible_windows,
+                                split=probe_split)
         rep.findings += res.findings
         rep.notes += res.notes
         rep.checks_run.append("probe")

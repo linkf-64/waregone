@@ -164,6 +164,8 @@ def test_windows_system_pid_and_names_are_protected(monkeypatch):
 # --- monitor keeps case ------------------------------------------------------------------
 
 def test_monitor_roots_keep_letter_case(tmp_path):
+    import pytest
+    pytest.importorskip("watchdog")
     from waregone.realtime import Monitor
     d = tmp_path / "MixedCase"
     d.mkdir()

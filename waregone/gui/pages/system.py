@@ -5,7 +5,7 @@ import json
 from pathlib import Path
 from typing import Any
 
-from PySide6.QtCore import Signal
+from PySide6.QtCore import Qt, Signal
 from PySide6.QtGui import QGuiApplication
 from PySide6.QtWidgets import (QCheckBox, QDoubleSpinBox, QHBoxLayout, QLabel, QPushButton,
                                QTableWidgetItem, QVBoxLayout)
@@ -17,19 +17,22 @@ from ..workers import TaskContext, start_worker
 
 COLS = ["Severity", "Category", "Finding", "PID", "Path", "Detail"]
 CATEGORY_NAMES = {"kernel": "Kernel / rootkit", "masquerade": "Poses as another app",
-                  "anti_monitor": "Hides from Task Manager"}
+                  "anti_monitor": "Hides from Task Manager", "sensor": "Live kernel sensor"}
 
 
 class SystemPage(Page):
     """Run the system checks in a worker and show the findings."""
 
     finished = Signal(object)
+    sensor_event = Signal(object)        # carries a SensorEvent from the sensor thread to the Qt thread
 
     def __init__(self, settings: Settings) -> None:
         super().__init__()
         self.settings = settings
         self.report: Any = None
         self._worker = None
+        self._sensor: Any = None
+        self.sensor_events: list[Any] = []
         lay = QVBoxLayout(self)
         lay.addWidget(heading("System check"))
         lay.addWidget(muted(
@@ -69,6 +72,19 @@ class SystemPage(Page):
         btns.addStretch(1)
         lay.addLayout(btns)
 
+        srow = QHBoxLayout()
+        self.sensor_btn = QPushButton("Start live kernel sensor")
+        self.sensor_btn.setToolTip("eBPF on Linux (needs root and bpftrace), ETW on Windows (needs Administrator). "
+                                   "Shows suspicious process starts, hidden processes and modules, and "
+                                   "driver loads as they happen.")
+        self.sensor_btn.clicked.connect(self.toggle_sensor)
+        self.sensor_status = muted("")
+        srow.addWidget(self.sensor_btn)
+        srow.addWidget(self.sensor_status, 1)
+        lay.addLayout(srow)
+        self.sensor_event.connect(self._on_sensor_event)
+        self._update_sensor_status()
+
         self.status = muted("Not run yet.")
         lay.addWidget(self.status)
         self.table = make_table(COLS, stretch_col=5, multi=False)
@@ -84,7 +100,7 @@ class SystemPage(Page):
 
     def _update_buttons(self) -> None:
         self.run_btn.setEnabled(not self.busy)
-        has = bool(self.report and self.report.findings)
+        has = self.table.rowCount() > 0
         self.copy_btn.setEnabled(has)
         self.export_btn.setEnabled(self.report is not None)
 
@@ -115,7 +131,9 @@ class SystemPage(Page):
         for f in rep.findings:
             r = self.table.rowCount()
             self.table.insertRow(r)
-            self.table.setItem(r, 0, verdict_item(f.severity))
+            sev = verdict_item(f.severity)
+            sev.setData(Qt.ItemDataRole.UserRole, f)
+            self.table.setItem(r, 0, sev)
             self.table.setItem(r, 1, QTableWidgetItem(CATEGORY_NAMES.get(f.category, f.category)))
             self.table.setItem(r, 2, QTableWidgetItem(f.title))
             self.table.setItem(r, 3, QTableWidgetItem("" if f.pid is None else str(f.pid)))
@@ -139,10 +157,12 @@ class SystemPage(Page):
     # ----- actions -----
     def copy_selected(self) -> None:
         rows = {i.row() for i in self.table.selectedItems()} or ({0} if self.table.rowCount() else set())
-        if not rows or not self.report:
+        if not rows:
             return
-        f = self.report.findings[min(rows)]
-        QGuiApplication.clipboard().setText(json.dumps(f.to_dict(), indent=2))
+        item = self.table.item(min(rows), 0)
+        obj = item.data(Qt.ItemDataRole.UserRole) if item is not None else None
+        if obj is not None:
+            QGuiApplication.clipboard().setText(json.dumps(obj.to_dict(), indent=2))
 
     def export_json(self) -> None:
         if not self.report:
@@ -152,9 +172,75 @@ class SystemPage(Page):
         if path:
             Path(path).write_text(json.dumps(self.report.to_dict(), indent=2))
 
+    # ----- live kernel sensor -----
+    @property
+    def sensor_running(self) -> bool:
+        return self._sensor is not None and self._sensor.running
+
+    def _update_sensor_status(self) -> None:
+        if self.sensor_running:
+            self.sensor_btn.setText("Stop live kernel sensor")
+            self.sensor_status.setText(f"Sensor running ({self._sensor.name}). "
+                                       f"{len(self.sensor_events)} finding(s).")
+            return
+        self.sensor_btn.setText("Start live kernel sensor")
+        try:
+            from waregone.sensor import available_backends
+            backs = available_backends()
+        except Exception as e:   # pragma: no cover - defensive
+            backs = [("sensor", False, str(e))]
+        usable = [n for n, ok, _ in backs if ok]
+        if usable:
+            self.sensor_status.setText(f"Available: {', '.join(usable)}.")
+        else:
+            why = "; ".join(f"{n}: {r}" for n, _, r in backs) or "no backend for this system"
+            self.sensor_status.setText(f"Not available ({why}).")
+
+    def toggle_sensor(self) -> bool:
+        """Start or stop the sensor. Returns True if the sensor runs afterwards."""
+        if self.sensor_running:
+            self.stop_sensor()
+            return False
+        from waregone.sensor import SensorUnavailable, open_sensor
+        try:
+            self._sensor = open_sensor()
+        except SensorUnavailable as e:
+            dialogs.error(self, "Live kernel sensor", f"The kernel sensor cannot run here:\n{e}")
+            self._update_sensor_status()
+            return False
+        self._sensor.start(self.sensor_event.emit)
+        self._update_sensor_status()
+        return True
+
+    def stop_sensor(self) -> None:
+        if self._sensor is not None:
+            s, self._sensor = self._sensor, None
+            s.stop()
+        self._update_sensor_status()
+
+    def _on_sensor_event(self, ev: Any) -> None:
+        if ev.severity == "info" and ev.kind not in ("error",):
+            return                      # raw events are too many for the table
+        self.sensor_events.append(ev)
+        r = 0
+        self.table.insertRow(r)
+        sev = verdict_item(ev.severity)
+        sev.setData(Qt.ItemDataRole.UserRole, ev)
+        self.table.setItem(r, 0, sev)
+        self.table.setItem(r, 1, QTableWidgetItem(CATEGORY_NAMES["sensor"]))
+        self.table.setItem(r, 2, QTableWidgetItem(f"{ev.kind}: {ev.name}".rstrip(": ")))
+        self.table.setItem(r, 3, QTableWidgetItem("" if ev.pid is None else str(ev.pid)))
+        self.table.setItem(r, 4, QTableWidgetItem(ev.path or ""))
+        it = QTableWidgetItem(ev.detail)
+        it.setToolTip(ev.detail)
+        self.table.setItem(r, 5, it)
+        self._update_sensor_status()
+        self._update_buttons()
+
     def refresh(self) -> None:
         pass
 
     def shutdown(self) -> None:
+        self.stop_sensor()
         if self._worker is not None:
             self._worker.wait(5000)

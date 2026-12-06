@@ -18,6 +18,13 @@ def register(sub) -> None:
                         "and find processes that hide while they run")
     p.add_argument("--probe-seconds", type=float, default=5.0, help="length of each probe phase (default 5)")
     p.add_argument("--probe-cycles", type=int, default=2, help="probe cycles (default 2)")
+    p.add_argument("--no-decoy-windows", action="store_true",
+                   help="probe: use process decoys only (no fake Task Manager windows)")
+    p.add_argument("--visible-windows", action="store_true",
+                   help="probe: show the decoy windows (minimized, off-screen) for malware that checks visibility")
+    p.add_argument("--split", action="store_true",
+                   help="probe: test process decoys and window decoys in separate phases, to tell which one "
+                        "the malware reacts to (takes longer)")
     p.add_argument("--info", action="store_true", help="also show information-only results")
     p.add_argument("--json", action="store_true")
     p.set_defaults(fn=run)
@@ -31,7 +38,9 @@ def run(a) -> int:
             print(f"... {msg}", file=sys.stderr)
 
     rep = run_checks(kernel=not a.no_kernel, processes=not a.no_processes, ports=a.ports, probe=a.probe,
-                     probe_seconds=a.probe_seconds, probe_cycles=a.probe_cycles, progress=say)
+                     probe_seconds=a.probe_seconds, probe_cycles=a.probe_cycles,
+                     probe_windows=not a.no_decoy_windows, probe_visible_windows=a.visible_windows,
+                     probe_split=a.split, progress=say)
     if a.json:
         print(json.dumps(rep.to_dict(), indent=2))
         return 1 if rep.flagged else 0
