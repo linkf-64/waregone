@@ -82,61 +82,58 @@ For certainty, start the computer from a trusted boot medium and examine the dis
 
 ### File scanner (static)
 
-| Sign | Example |
-|---|---|
-| Windows system file name outside the Windows folder | `C:\Users\bob\AppData\svchost.exe` |
-| Look-alike name (letters, digits, Cyrillic letters, one-letter typos) | `svch0st.exe`, `scvhost.exe`, `isass.exe` |
-| Popular app name outside its install folder | `Downloads\chrome.exe` |
-| Version information claims a big vendor, but the file name is different and there is no signature | "Microsoft Corporation notepad.exe" in `invoice.exe` |
-| System file name with a different vendor in the version information | `lsass.exe` from "Acme" |
-| Right-to-left override character in the name | `invoice‮gpj.exe` shows as `invoiceexe.jpg` |
-| Extension hidden behind many spaces | `photo.jpg          .exe` |
-
-### Running processes (live)
-
-| Platform | Sign |
-|---|---|
-| Windows | System process name (svchost, lsass, services ...) that runs from the wrong folder |
-| Windows | Wrong parent process (for example, lsass.exe that wininit.exe did not start) |
-| Windows | More than one copy of a single-instance process (lsass.exe, services.exe) |
-| Windows | Look-alike name, or popular app name outside its install folder |
-| Linux | Fake kernel thread: a name such as `[kworker/0:1]`, but a normal process with a program file |
-| Linux | Daemon name (sshd, systemd, cron ...) with a program outside the system folders |
-| Linux | Program in `/tmp`, `/var/tmp` or `/dev/shm`, a deleted program file, or a memory-only (memfd) program |
-
-Waregone allows known normal cases: AppImage mounts, `runc` (containers) and programs
-that were updated while they ran.
-
-## Malware that hides from Task Manager (anti-monitoring)
-
-Some cryptominers and remote-access tools check the process list. While Task Manager,
-Process Explorer, htop or a similar tool runs, they pause or exit.
-
-### File scanner (static)
-
 - A program that contains 2 or more names of process-monitor tools is "suspicious". With 4 or more names, the score is higher.
 - A program that looks for the Task Manager window (`TaskManagerWindow` class) gets more points.
 - Shell scripts get points only when they also check the process list (`pgrep`, `pidof`, `ps`, `/proc`). An installer script that only installs htop is not flagged.
+
+Window checks in Windows programs (PE files). One API or one string alone gives no points. Points come from a combination.
+
+| Signal | Points |
+|---|---|
+| `FindWindow*` import and a monitor window class (`TaskManagerWindow`, `PROCEXPL`, `OLLYDBG`) | 20 |
+| `FindWindow*` or `EnumWindows` and 2 monitor titles (3 or more titles: 20) | 15 |
+| `EnumWindows`, `GetWindowText*` or `GetClassName*`, and a monitor title | 15 |
+| `GetForegroundWindow`, `GetWindowText*`, and a monitor title | 10 |
+| `CheckRemoteDebuggerPresent`, `NtQueryInformationProcess` or 2 debugger APIs, and monitor names, titles or classes (anti-analysis) | 15 |
+
+The titles are "Task Manager", "Process Explorer", "Process Hacker", "System Informer" and "Resource Monitor". Waregone finds them as ASCII and as UTF-16 text. The class `MainWindowClassName` counts only together with the title "Process Hacker" or "System Informer".
+
+A program that only imports `FindWindowW` for a normal window, or only calls `IsDebuggerPresent`, gets no points.
 
 ### Decoy test (live, `--probe`)
 
 The decoy test does these steps in each cycle:
 
 1. It measures the CPU use of each process.
-2. It starts harmless decoy processes with monitor names. On Linux, a decoy is `sleep` with the name `htop`, `top`, `btop` and others. On Windows, a decoy is a copy of `ping.exe` with the name `Taskmgr.exe`, `procexp64.exe` and others.
+2. It starts harmless decoys. The decoys are processes with monitor names and, by default, windows with monitor classes and titles.
 3. It measures the CPU use again.
 4. It stops the decoys and measures a third time.
 
+Decoy processes: on Linux, a decoy is `sleep` with the name `htop`, `top`, `btop` and others. On Windows, a decoy is a copy of `ping.exe` with the name `Taskmgr.exe`, `procexp64.exe` and others.
+
+Decoy windows (`waregone/system/decoywin.py`):
+
+- Windows: Waregone makes real top-level windows with `RegisterClassExW` and `CreateWindowExW` (ctypes only). A thread runs the message loop. At the end, Waregone calls `DestroyWindow` and `UnregisterClassW`.
+- The classes and titles are `TaskManagerWindow` / "Task Manager", `PROCEXPL` / "Process Explorer", `MainWindowClassName` / "Process Hacker" and "System Informer", and `ResMon` / "Resource Monitor".
+- By default the windows are hidden. `FindWindow` finds hidden windows. With `visible_windows=True`, the windows are shown, but small, minimized and off-screen. Use this for malware that checks `IsWindowVisible`.
+- The windows belong to the Waregone process. A check of the window owner shows `python.exe`, not `Taskmgr.exe`. With `host="process"`, a helper process (`python -I -m waregone.system.decoywin --class TaskManagerWindow --title "Task Manager"`) owns the windows. This helper is also named `python`. Decoy processes and decoy windows run at the same time, so malware that checks both is triggered.
+- Linux: Waregone makes an X11 window with the WM_CLASS and title of `gnome-system-monitor`, `plasma-systemmonitor` or `ksysguard`. It needs PySide6 and an X11 display (XWayland is enough). Without a display, or on Wayland without XWayland, Waregone skips the windows and writes a note. Linux malware rarely checks windows.
+
 Waregone reports a process that drops to a quarter of its CPU use (or stops) while the
 decoys run, and recovers after they stop, in every cycle. It also reports a process that
-exits while the decoys run and starts again after they stop.
+exits while the decoys run and starts again after they stop. This applies to decoy windows too.
 
-The decoys do nothing. Waregone stops and deletes them at the end.
+Split mode (`split=True`): Waregone runs one phase with only decoy processes and one phase with only decoy windows. The report then says "hides when a process named Taskmgr.exe runs" or "hides when a Task Manager window exists". Split mode takes about 5 * seconds * cycles. The normal mode takes about 3 * seconds * cycles.
+
+The decoys do nothing. Waregone stops and deletes them at the end. It also does this after an error or Ctrl+C. The helper process stops when its input closes, also when the parent process dies.
 
 Limits:
 
-- The decoy test finds malware that checks process names. It does not find malware that looks for the Task Manager window, user input or a debugger.
+- The decoy test does not find malware that looks for user input or a debugger.
 - Without root or Administrator rights, it watches only your own processes.
+- The class `PROCEXPL` and `TaskManagerWindow` are well known. The classes for Process Hacker, System Informer and Resource Monitor come from memory and are not verified. A real tool can use another class name in a new version.
+- Malware can check that a window belongs to the real `Taskmgr.exe` process, or can check the window size and position. Decoy windows do not pass this check.
+- The Windows code is UNTESTED on real Windows. The tests use a fake `user32` object. The Linux window helper is tested only with the Qt `offscreen` platform.
 
 ## API
 
