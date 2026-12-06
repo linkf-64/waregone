@@ -13,6 +13,11 @@ from waregone.system import kernel_windows as kw
 from waregone.system import masquerade
 
 
+@pytest.fixture(autouse=True)
+def _home(tmp_path, monkeypatch):
+    monkeypatch.setenv("WAREGONE_HOME", str(tmp_path / "home"))
+
+
 class _FakeOs:
     """Proxy of the os module with a different `name`. (Patching os.name itself breaks pathlib.)"""
 
