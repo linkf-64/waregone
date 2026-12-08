@@ -1,0 +1,49 @@
+# Waregone roadmap
+
+## The goal
+
+Waregone becomes a small open-source EDR (endpoint detection and response) with a Rust core:
+
+1. `wg scan`: a fast malware scanner (hashes and YARA).
+2. `wg guard`: ransomware detection that watches folders.
+3. `wg-agent`: a system service that protects the computer when the app is closed.
+4. The desktop app (the current Python/PySide6 app), which uses the Rust core.
+
+## The method
+
+The owner of the project is a beginner and learns Rust **by building this project**. The
+step-by-step lessons are in [rust-walkthrough/](rust-walkthrough/README.md). Each lesson adds
+one real part to Waregone and teaches the Rust ideas that it needs.
+
+The Python code stays. It is the prototype and the specification. Each Rust part replaces one
+Python part, and the tests compare the two versions.
+
+| The owner does | Claude does |
+|---|---|
+| Writes all Rust code in the lessons | Writes the lessons, explains each idea, gives hints |
+| Makes the design decisions | Reviews each lesson and writes the next lessons |
+| Finds and fixes the bugs | Gives the answer only when the owner asks for it |
+
+## Plan
+
+At about 8 hours each week:
+
+| Part | Lessons | Result | Time | Release |
+|---|---|---|---|---|
+| 1 | 1 to 9 | `wg scan` with hash lists, JSON output and parallel scans | 2 to 3 weeks | |
+| 2 | 10 to 15 | `wg guard` finds and stops mass encryption | 2 to 3 weeks | |
+| 3 | 16 to 19 | YARA in Rust, the app uses `wg`, CI on Linux and Windows | 2 weeks | v0.6.0 |
+| 4 | 20 to 24 | `wg-agent` as a systemd service, the app shows its alerts | 3 weeks | v0.7.0 |
+| 5 | optional | eBPF sensor in Rust (`aya`), evaluation lab with real malware in a VM, Windows service | open | v1.0.0 |
+
+Total for Parts 1 to 4: about 10 to 12 weeks.
+
+## Safety
+
+> **WARNING:** No lesson in Parts 1 to 4 uses real malware. The tests use harmless test files
+> and a simulator that changes only its own temporary folder. Use real malware only in Part 5,
+> only in a virtual machine with no network, and only after Claude reviews the lab setup.
+
+## Progress
+
+The progress table is in [rust-walkthrough/README.md](rust-walkthrough/README.md#progress).

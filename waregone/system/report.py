@@ -35,3 +35,12 @@ class SystemReport:
     def to_dict(self) -> dict:
         return {"elevated": self.elevated, "checks_run": self.checks_run, "notes": self.notes,
                 "findings": [f.to_dict() for f in self.findings]}
+
+    @classmethod
+    def from_dict(cls, d: dict) -> SystemReport:
+        """Rebuild a report from to_dict() output (for example from `waregone system --json`)."""
+        known = set(SystemFinding.__dataclass_fields__)
+        return cls(findings=[SystemFinding(**{k: v for k, v in f.items() if k in known})
+                             for f in d.get("findings", [])],
+                   notes=list(d.get("notes", [])), checks_run=list(d.get("checks_run", [])),
+                   elevated=bool(d.get("elevated", False)))

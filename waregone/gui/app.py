@@ -21,6 +21,7 @@ def run_app(argv: list[str] | None = None) -> int:
             pass
     app = QApplication.instance() or QApplication(list(argv) if argv is not None else sys.argv)
     app.setApplicationName("Waregone")
+    app.setDesktopFileName("waregone")   # taskbar icon on Wayland (matches waregone.desktop)
     app.setWindowIcon(make_icon())
     app.setQuitOnLastWindowClosed(False)  # the window may hide to the tray
     settings = Settings()

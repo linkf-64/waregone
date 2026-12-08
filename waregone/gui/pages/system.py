@@ -2,6 +2,8 @@
 from __future__ import annotations
 
 import json
+import subprocess
+import sys
 from pathlib import Path
 from typing import Any
 
@@ -72,6 +74,30 @@ class SystemPage(Page):
         btns.addStretch(1)
         lay.addLayout(btns)
 
+        arow = QHBoxLayout()
+        from waregone.elevate import helper_available, is_elevated
+        self.elevated = is_elevated()
+        self.cb_admin = QCheckBox("Use administrator rights")
+        self.admin_btn = QPushButton("Restart as Administrator")
+        self.admin_btn.clicked.connect(self.restart_as_admin)
+        self.admin_btn.setVisible(sys.platform == "win32" and not self.elevated)
+        if self.elevated:
+            self.cb_admin.setChecked(True)
+            self.cb_admin.setEnabled(False)
+            self.cb_admin.setText("Running with administrator rights")
+        elif sys.platform == "win32":
+            self.cb_admin.setVisible(False)
+        else:
+            ok, why = helper_available()
+            self.cb_admin.setEnabled(ok)
+            self.cb_admin.setToolTip(f"Runs the checks and the sensor as root in a separate process "
+                                     f"({why}). The window itself does not run as root.")
+        self.cb_admin.toggled.connect(lambda _on: self._update_sensor_status())
+        arow.addWidget(self.cb_admin)
+        arow.addWidget(self.admin_btn)
+        arow.addStretch(1)
+        lay.addLayout(arow)
+
         srow = QHBoxLayout()
         self.sensor_btn = QPushButton("Start live kernel sensor")
         self.sensor_btn.setToolTip("eBPF on Linux (needs root and bpftrace), ETW on Windows (needs Administrator). "
@@ -113,9 +139,16 @@ class SystemPage(Page):
                     ports=self.cb_ports.isChecked(), probe=self.cb_probe.isChecked(),
                     probe_seconds=float(self.probe_secs.value()))
 
-        def task(ctx: TaskContext):
-            from waregone.system import run_checks
-            return run_checks(progress=lambda m: ctx.progress(0, m), **opts)
+        if self.use_helper:
+            cmd = self.helper_system_command(opts)
+
+            def task(ctx: TaskContext):
+                ctx.progress(0, "waiting for the administrator password")
+                return run_system_helper(cmd)
+        else:
+            def task(ctx: TaskContext):
+                from waregone.system import run_checks
+                return run_checks(progress=lambda m: ctx.progress(0, m), **opts)
 
         self.table.setRowCount(0)
         self.status.setText("Running...")
@@ -124,6 +157,30 @@ class SystemPage(Page):
                                     on_finished=self._on_finished)
         self._update_buttons()
         return True
+
+    @property
+    def use_helper(self) -> bool:
+        """True if the checks and the sensor run in a separate root process (Linux)."""
+        return sys.platform != "win32" and not self.elevated and self.cb_admin.isChecked() \
+            and self.cb_admin.isEnabled()
+
+    @staticmethod
+    def helper_system_command(opts: dict) -> list[str]:
+        from waregone.elevate import elevated_command
+        args = ["system", "--json", "--probe-seconds", str(opts["probe_seconds"])]
+        args += [flag for flag, on in (("--no-kernel", not opts["kernel"]),
+                                       ("--no-processes", not opts["processes"]),
+                                       ("--ports", opts["ports"]), ("--probe", opts["probe"])) if on]
+        return elevated_command(args)
+
+    def restart_as_admin(self) -> None:
+        from waregone.elevate import relaunch_as_admin_windows
+        if relaunch_as_admin_windows():
+            win = self.window()
+            closer = getattr(win, "quit_app", None) or win.close
+            closer()
+        else:
+            dialogs.error(self, "Administrator", "Windows did not start Waregone as Administrator.")
 
     def _on_done(self, rep: Any) -> None:
         self.report = rep
@@ -190,11 +247,15 @@ class SystemPage(Page):
         except Exception as e:   # pragma: no cover - defensive
             backs = [("sensor", False, str(e))]
         usable = [n for n, ok, _ in backs if ok]
-        if usable:
+        if self.use_helper:
+            self.sensor_status.setText("Starts as root with pkexec (asks for your password).")
+        elif usable:
             self.sensor_status.setText(f"Available: {', '.join(usable)}.")
         else:
             why = "; ".join(f"{n}: {r}" for n, _, r in backs) or "no backend for this system"
-            self.sensor_status.setText(f"Not available ({why}).")
+            hint = (" Select \"Use administrator rights\" to start it as root."
+                    if self.cb_admin.isEnabled() and not self.elevated and sys.platform != "win32" else "")
+            self.sensor_status.setText(f"Not available ({why}).{hint}")
 
     def toggle_sensor(self) -> bool:
         """Start or stop the sensor. Returns True if the sensor runs afterwards."""
@@ -203,9 +264,15 @@ class SystemPage(Page):
             return False
         from waregone.sensor import SensorUnavailable, open_sensor
         try:
-            self._sensor = open_sensor()
+            if self.use_helper:
+                from waregone.sensor.helper import HelperSensor
+                self._sensor = HelperSensor()
+            else:
+                self._sensor = open_sensor()
         except SensorUnavailable as e:
-            dialogs.error(self, "Live kernel sensor", f"The kernel sensor cannot run here:\n{e}")
+            hint = ("\n\nSelect \"Use administrator rights\" and try again."
+                    if self.cb_admin.isEnabled() and not self.cb_admin.isChecked() else "")
+            dialogs.error(self, "Live kernel sensor", f"The kernel sensor cannot run here:\n{e}{hint}")
             self._update_sensor_status()
             return False
         self._sensor.start(self.sensor_event.emit)
@@ -244,3 +311,18 @@ class SystemPage(Page):
         self.stop_sensor()
         if self._worker is not None:
             self._worker.wait(5000)
+
+
+def run_system_helper(cmd: list[str], timeout: float = 900.0) -> Any:
+    """Run `waregone system --json` as root and return a SystemReport."""
+    from waregone.sensor.helper import PKEXEC_DENIED
+    from waregone.system import SystemReport
+    r = subprocess.run(cmd, capture_output=True, text=True, timeout=timeout)
+    if r.returncode in PKEXEC_DENIED:
+        raise RuntimeError(f"No administrator rights: {PKEXEC_DENIED[r.returncode]}.")
+    try:
+        data = json.loads(r.stdout)
+    except ValueError:
+        err = r.stderr.strip() or f"exit code {r.returncode}"
+        raise RuntimeError(f"The administrator check did not complete: {err}") from None
+    return SystemReport.from_dict(data)

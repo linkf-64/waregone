@@ -16,6 +16,9 @@ def register(sub) -> None:
     p.add_argument("--all", action="store_true", help="print every raw event, not only findings")
     p.add_argument("--json", action="store_true", help="one JSON object per line")
     p.add_argument("--duration", type=float, default=0, help="stop after N seconds (default: run until Ctrl+C)")
+    p.add_argument("--stop-on-stdin-close", action="store_true",
+                   help="stop when standard input closes (the desktop app uses this: it cannot "
+                        "send a signal to a root process)")
     p.set_defaults(fn=run)
 
 
@@ -40,7 +43,10 @@ def run(a) -> int:
         if ev.severity != "info":
             flagged[0] += 1
         if a.json:
-            print(json.dumps(ev.to_dict()), flush=True)
+            try:
+                print(json.dumps(ev.to_dict()), flush=True)
+            except (BrokenPipeError, ValueError):   # the reader (desktop app) went away
+                done.set()
             return
         c = COLORS.get(ev.severity, "")
         who = f"{ev.name}[{ev.pid}]" if ev.pid is not None else ev.name
@@ -51,6 +57,15 @@ def run(a) -> int:
             signal.signal(sig, lambda *_: done.set())
         except (ValueError, OSError):
             pass
+    if getattr(a, "stop_on_stdin_close", False):
+        def watch_stdin() -> None:
+            try:
+                while sys.stdin.buffer.read(4096):
+                    pass
+            except (OSError, ValueError):
+                pass
+            done.set()
+        threading.Thread(target=watch_stdin, name="stdin-watch", daemon=True).start()
     sensor.start(on_event)
     if not a.json:
         print(f"Kernel sensor running ({sensor.name}). Press Ctrl+C to stop.", file=sys.stderr)

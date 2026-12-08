@@ -1,4 +1,4 @@
-# Waregone v0.4
+# Waregone v0.5
 
 Waregone is a defensive toolkit for Windows and Linux. It finds malware, stops ransomware
 early, and helps you get your files back after an attack.
@@ -14,7 +14,13 @@ Waregone does static analysis only. It never runs the files that it examines.
 | Recovery | Identifies the ransomware family, finds free decryptors, breaks weak encryption, recovers the intact parts of partly encrypted files, restores from Shadow Copies and Linux snapshots, carves deleted originals from a disk image | [docs/recovery.md](docs/recovery.md) |
 | System check | Finds rootkits by cross-view checks (hidden processes, kernel modules, drivers, ports), known vulnerable drivers, programs that pose as system files or popular apps, and malware that hides while Task Manager or htop is open (decoy processes and decoy Task Manager windows) | [docs/system.md](docs/system.md) |
 | Live kernel sensor | Kernel events as they happen: eBPF on Linux (bpftrace or bcc, needs root), ETW and optional Sysmon on Windows (needs Administrator). Finds suspicious process starts, fileless programs, hidden processes and modules, code injection, unknown module and eBPF loads, and drivers from unusual folders | [docs/sensor-linux.md](docs/sensor-linux.md), [docs/sensor-windows.md](docs/sensor-windows.md) |
-| Desktop app | PySide6 window for all of the above, with a tray icon and notifications | [docs/gui.md](docs/gui.md) |
+| Desktop app | PySide6 window for all of the above, with a tray icon and notifications. Installs as a normal app (menu entry, icon). Gets administrator rights only when you ask (pkexec on Linux, UAC on Windows) | [docs/gui.md](docs/gui.md), [docs/app.md](docs/app.md) |
+
+## Roadmap
+
+Waregone will become a small EDR with a Rust core and an always-on agent.
+Refer to [docs/ROADMAP.md](docs/ROADMAP.md). The Rust lessons are in
+[docs/rust-walkthrough/](docs/rust-walkthrough/README.md).
 
 ## Honest limits
 
@@ -26,7 +32,20 @@ Waregone does static analysis only. It never runs the files that it examines.
 - The kernel checks run in user mode. A rootkit with full kernel control can hide from them. A clean result is not proof.
 - Waregone is a prototype. It does not replace a maintained antivirus product.
 
-## Install
+## Install the desktop app
+
+Linux (for your user only, no root necessary):
+
+```bash
+scripts/build-app.sh          # makes dist/waregone/ (about 230 MB, includes Python and Qt)
+scripts/install-linux.sh      # adds Waregone to the application menu
+scripts/install-linux.sh --remove
+```
+
+Windows: run `scripts\build-app.ps1` on a Windows PC. It makes `dist\waregone\waregone.exe` and
+`dist\waregone-windows.zip`. Refer to [docs/app.md](docs/app.md).
+
+## Install for development
 
 Python 3.10 or later is necessary. Use Python 3.12 if your system Python is 3.14, because `yara-python` has no wheel for 3.14 yet.
 
