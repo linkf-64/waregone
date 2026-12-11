@@ -11,18 +11,13 @@ Waregone becomes a small open-source EDR (endpoint detection and response) with 
 
 ## The method
 
-The owner of the project is a beginner and learns Rust **by building this project**. The
-step-by-step lessons are in [rust-walkthrough/](rust-walkthrough/README.md). Each lesson adds
-one real part to Waregone and teaches the Rust ideas that it needs.
+Claude writes the Rust code. The owner of the project learns Rust in their own time; the
+lessons in [rust-walkthrough/](rust-walkthrough/README.md) are optional reading.
 
 The Python code stays. It is the prototype and the specification. Each Rust part replaces one
-Python part, and the tests compare the two versions.
+Python part, and the tests compare the two versions (`tests/test_rust_parity.py`).
 
-| The owner does | Claude does |
-|---|---|
-| Writes all Rust code in the lessons | Writes the lessons, explains each idea, gives hints |
-| Makes the design decisions | Reviews each lesson and writes the next lessons |
-| Finds and fixes the bugs | Gives the answer only when the owner asks for it |
+The Rust code is in [`rust/`](../rust/README.md).
 
 ## Plan
 

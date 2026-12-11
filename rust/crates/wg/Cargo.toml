@@ -1,0 +1,20 @@
+[package]
+name = "wg"
+description = "Waregone command line (Rust)"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+publish.workspace = true
+
+[[bin]]
+name = "wg"
+path = "src/main.rs"
+
+[dependencies]
+wg-core.workspace = true
+clap.workspace = true
+serde_json.workspace = true
+
+[dev-dependencies]
+tempfile.workspace = true
+serde_json.workspace = true
