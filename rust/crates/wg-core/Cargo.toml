@@ -12,6 +12,13 @@ walkdir.workspace = true
 rayon.workspace = true
 serde.workspace = true
 serde_json.workspace = true
+regex.workspace = true
+yara-x = { workspace = true, optional = true }
+
+[features]
+default = ["yara"]
+# YARA rules with the yara-x engine. Without it, the built-in EICAR check is used.
+yara = ["dep:yara-x"]
 
 [dev-dependencies]
 tempfile.workspace = true

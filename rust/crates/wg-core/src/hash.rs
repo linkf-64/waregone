@@ -28,6 +28,31 @@ pub fn sha256_file(path: &Path) -> io::Result<String> {
     sha256_reader(File::open(path)?)
 }
 
+/// Read a file once: the SHA-256, the first `head_size` bytes and the total size.
+/// Same as `hash_and_head` in `waregone/util.py`.
+pub fn hash_and_head(path: &Path, head_size: usize) -> io::Result<(String, Vec<u8>, u64)> {
+    let mut file = File::open(path)?;
+    let mut hasher = Sha256::new();
+    let mut buf = vec![0u8; BUF_SIZE];
+    let mut head = Vec::new();
+    let mut total: u64 = 0;
+    loop {
+        let n = match file.read(&mut buf) {
+            Ok(0) => break,
+            Ok(n) => n,
+            Err(e) if e.kind() == io::ErrorKind::Interrupted => continue,
+            Err(e) => return Err(e),
+        };
+        if head.len() < head_size {
+            let take = n.min(head_size - head.len());
+            head.extend_from_slice(&buf[..take]);
+        }
+        hasher.update(&buf[..n]);
+        total += n as u64;
+    }
+    Ok((to_hex(&hasher.finalize()), head, total))
+}
+
 /// SHA-256 of bytes in memory.
 pub fn sha256_bytes(data: &[u8]) -> String {
     to_hex(&Sha256::digest(data))
@@ -63,6 +88,20 @@ mod tests {
     fn reader_matches_bytes_across_blocks() {
         let data: Vec<u8> = (0..200_000u32).map(|i| (i % 251) as u8).collect();
         assert_eq!(sha256_reader(&data[..]).unwrap(), sha256_bytes(&data));
+    }
+
+    #[test]
+    fn hash_and_head_reads_once() {
+        let dir = tempfile::tempdir().unwrap();
+        let p = dir.path().join("big");
+        let data: Vec<u8> = (0..150_000u32).map(|i| (i % 7) as u8).collect();
+        std::fs::write(&p, &data).unwrap();
+        let (h, head, size) = hash_and_head(&p, 100_000).unwrap();
+        assert_eq!(h, sha256_bytes(&data));
+        assert_eq!(head, &data[..100_000]);
+        assert_eq!(size, 150_000);
+        let (_, head, _) = hash_and_head(&p, 1 << 22).unwrap();
+        assert_eq!(head.len(), 150_000);
     }
 
     #[test]
