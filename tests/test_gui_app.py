@@ -92,7 +92,8 @@ def test_window_builds_and_every_page_opens(tmp_path):
     for i in range(len(w.pages)):
         w.show_page(i)
         assert w.stack.currentIndex() == i
-    assert w.nav.count() == 8
+    from waregone.gui.mainwindow import PAGE_NAMES
+    assert w.nav.count() == len(PAGE_NAMES) == 9
     w.close()
 
 

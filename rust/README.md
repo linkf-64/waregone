@@ -4,6 +4,7 @@
 |---|---|---|
 | `wg-core` | library | SHA-256 hashing, hash lists, folder walk, file kinds, YARA rules (yara-x), heuristics, allowlist, the scanner |
 | `wg-guard` | library | Ransomware guard: mass-encryption detector, canary files, process attribution, safe suspend/kill, folder watcher |
+| `wg-agent` | binary | Background agent: runs the guard all the time, keeps the alerts, answers the desktop app on a local socket |
 | `wg` | binary | `wg hash`, `wg scan`, `wg guard` |
 | `fake-ransom` | binary (test tool) | Safe ransomware simulator. Works only in its own sandbox in the temp folder |
 
@@ -32,7 +33,6 @@ The Python parity test runs when the binary exists:
 | `wg scan PATH --no-yara` | Only the built-in EICAR check (no YARA) |
 | `wg scan PATH --json` | The same JSON keys as `waregone scan --json` |
 | `wg scan PATH -j N` | N threads (0 = one for each CPU, the default) |
-
 | `wg guard DIR...` | Watch folders: mass encryption, canary files, malware drops. Events also go to `$WAREGONE_HOME/events.log` |
 | `wg guard DIR --response suspend` | Also suspend the attacking process (`kill`: suspend, then kill) |
 
@@ -71,6 +71,49 @@ Guard differences from Python:
 - Open-file attribution is Linux only (`/proc`). On Windows only the weak "top writer"
   guess is available, so the guard does not act on a process there yet.
 - `--response suspend` is not available on Windows yet (`kill` works).
+
+## `wg-agent`
+
+The agent runs `wg guard` without a terminal. The desktop app ("Background agent" page)
+talks to it, starts it and shows its alerts. The dashboard shows "On (agent)".
+
+| Command | Result |
+|---|---|
+| `wg-agent run` | Start the agent in the foreground (Ctrl+C stops it) |
+| `wg-agent status` | Show the state. Exit code 3 if the agent does not run |
+| `wg-agent alerts` | Show the last alerts |
+| `wg-agent stop` | Stop the agent |
+| `wg-agent config` | Show the settings (`$WAREGONE_HOME/agent.json`) |
+| `wg-agent service print` / `install` / `uninstall` | systemd **user** unit (`~/.config/systemd/user/wg-agent.service`) |
+
+`service install` writes the unit only. To start the agent at login:
+
+```bash
+systemctl --user daemon-reload
+systemctl --user enable --now wg-agent.service
+```
+
+Settings in `agent.json`: `paths` (default: Documents, Desktop, Pictures, Music, Videos,
+Downloads), `response` (`alert`, `suspend`, `kill`), `canaries`, `scan`, `threshold`.
+
+Socket: `$WG_AGENT_SOCKET`, else `$XDG_RUNTIME_DIR/waregone/agent.sock`. The folder is
+0700, the socket 0600, and the agent accepts only connections from the same user
+(`SO_PEERCRED`). One JSON object per line:
+
+| Request | Answer |
+|---|---|
+| `{"cmd":"ping"}` | `{"ok":true,"version":...}` |
+| `{"cmd":"status"}` | paths, response, uptime, event and alert counts, last alert |
+| `{"cmd":"alerts","after":N,"limit":M,"alerts_only":true}` | events with a sequence number above N |
+| `{"cmd":"stop"}` | the agent stops |
+
+## Self-detection
+
+The binaries contain the YARA rules and the pattern table. In plain text, every scanner
+(also Waregone) would flag `wg` as ransomware. `wg-core/build.rs` stores them encoded and
+the library decodes them in memory at start, as antivirus products do. The pattern table
+is in `crates/wg-core/data/patterns.tsv`. It must stay the same as `SCRIPT_PATTERNS` and
+`SHELL_PATTERNS` in Python (the parity samples test this).
 
 ## Differences from Python (today)
 

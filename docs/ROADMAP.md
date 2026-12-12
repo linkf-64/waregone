@@ -33,6 +33,15 @@ At about 8 hours each week:
 
 Total for Parts 1 to 4: about 10 to 12 weeks.
 
+Status on 2026-12-12:
+
+| Part | Status |
+|---|---|
+| 1 | Done (`wg hash`, `wg scan`) |
+| 2 | Done (`wg guard`, `fake-ransom`) |
+| 3 | YARA done. Open: the app uses `wg` for scans, CI on Linux and Windows |
+| 4 | `wg-agent`, systemd user unit and the app page done. Open: Windows |
+
 ## Safety
 
 > **WARNING:** No lesson in Parts 1 to 4 uses real malware. The tests use harmless test files

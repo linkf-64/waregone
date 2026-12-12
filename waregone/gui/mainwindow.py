@@ -10,6 +10,7 @@ from PySide6.QtWidgets import (QApplication, QHBoxLayout, QListWidget, QListWidg
                                QStackedWidget, QSystemTrayIcon, QWidget)
 
 from . import dialogs
+from .pages.agent import AgentPage
 from .pages.dashboard import DashboardPage
 from .pages.quarantine import QuarantinePage
 from .pages.realtime import NOTIFY_KINDS, RealtimePage
@@ -22,7 +23,7 @@ from .theme import apply_theme, make_icon
 from .workers import shutdown_workers
 
 PAGE_NAMES = ["Dashboard", "Scan", "Quarantine", "Real-time protection", "Ransomware recovery",
-              "System check", "Settings", "About"]
+              "System check", "Background agent", "Settings", "About"]
 
 
 class MainWindow(QMainWindow):
@@ -45,10 +46,11 @@ class MainWindow(QMainWindow):
         self.realtime = RealtimePage(self.settings)
         self.recovery = RecoveryPage(self.settings)
         self.system = SystemPage(self.settings)
+        self.agent = AgentPage(self.settings)
         self.settings_page = SettingsPage(self.settings)
         self.about = AboutPage()
         self.pages: list[Any] = [self.dashboard, self.scan, self.quarantine, self.realtime,
-                                 self.recovery, self.system, self.settings_page, self.about]
+                                 self.recovery, self.system, self.agent, self.settings_page, self.about]
 
         central = QWidget()
         row = QHBoxLayout(central)
@@ -79,6 +81,8 @@ class MainWindow(QMainWindow):
         self.realtime.state_changed.connect(self._protection_changed)
         if self.realtime.available:
             self.realtime.event_received.connect(self._notify)
+        self.agent.alert_received.connect(self._notify)
+        self.agent.status_changed.connect(lambda _s: self.refresh_dashboard())
 
         self.tray: QSystemTrayIcon | None = None
         if QSystemTrayIcon.isSystemTrayAvailable():
@@ -106,7 +110,14 @@ class MainWindow(QMainWindow):
             state, detail = "On", "Watching your folders."
         else:
             state, detail = "Off", "Open Real-time protection to start it."
-        self.dashboard.refresh(state, detail)
+        st = self.agent.status
+        if st is not None:
+            agent = ("Running", f"{len(st.get('paths', []))} folder(s), {st.get('alerts_total', 0)} alert(s)")
+            if not self.realtime.running:
+                state, detail = "On (agent)", "The background agent guards your folders."
+        else:
+            agent = ("Not running", "Open Background agent to start it.")
+        self.dashboard.refresh(state, detail, agent)
 
     def start_scan(self, paths: list[Path]) -> None:
         """Switch to the scan page and start scanning ``paths``."""

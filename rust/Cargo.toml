@@ -1,7 +1,7 @@
 # Waregone Rust core. Build: cargo build --release (binary: target/release/wg)
 [workspace]
 resolver = "2"
-members = ["crates/wg-core", "crates/wg-guard", "crates/wg"]
+members = ["crates/wg-core", "crates/wg-guard", "crates/wg-agent", "crates/wg"]
 
 [workspace.package]
 version = "0.6.0-dev"

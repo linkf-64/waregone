@@ -2851,6 +2851,20 @@ dependencies = [
 ]
 
 [[package]]
+name = "wg-agent"
+version = "0.6.0-dev"
+dependencies = [
+ "clap",
+ "ctrlc",
+ "libc",
+ "serde",
+ "serde_json",
+ "tempfile",
+ "wg-core",
+ "wg-guard",
+]
+
+[[package]]
 name = "wg-core"
 version = "0.6.0-dev"
 dependencies = [

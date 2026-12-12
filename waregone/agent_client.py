@@ -1,0 +1,135 @@
+"""Client for the Rust background agent (`wg-agent`). No Qt, no extra packages.
+
+The agent answers one JSON line per request on a Unix socket:
+``$WG_AGENT_SOCKET``, else ``$XDG_RUNTIME_DIR/waregone/agent.sock``, else
+``$WAREGONE_HOME/run/agent.sock`` (the same rules as `rust/crates/wg-agent/src/ipc.rs`).
+"""
+from __future__ import annotations
+
+import json
+import os
+import shutil
+import socket
+import subprocess
+import sys
+from pathlib import Path
+
+UNIT = "wg-agent.service"
+
+
+class AgentError(Exception):
+    """The agent did not answer, or answered with an error."""
+
+
+def _home() -> Path:
+    env = os.environ.get("WAREGONE_HOME")
+    return Path(env) if env else Path.home() / ".waregone"
+
+
+def socket_path() -> Path:
+    if os.environ.get("WG_AGENT_SOCKET"):
+        return Path(os.environ["WG_AGENT_SOCKET"])
+    run = os.environ.get("XDG_RUNTIME_DIR")
+    if run:
+        return Path(run) / "waregone" / "agent.sock"
+    return _home() / "run" / "agent.sock"
+
+
+def supported() -> bool:
+    return hasattr(socket, "AF_UNIX") and sys.platform != "win32"
+
+
+def request(req: dict, path: Path | None = None, timeout: float = 3.0) -> dict:
+    """Send one request; return the response. Raises AgentError."""
+    if not supported():
+        raise AgentError("the background agent runs on Linux only for now")
+    p = str(path or socket_path())
+    try:
+        with socket.socket(socket.AF_UNIX, socket.SOCK_STREAM) as s:
+            s.settimeout(timeout)
+            s.connect(p)
+            s.sendall((json.dumps(req) + "\n").encode())
+            buf = b""
+            while not buf.endswith(b"\n"):
+                chunk = s.recv(65536)
+                if not chunk:
+                    break
+                buf += chunk
+                if len(buf) > 16 << 20:
+                    raise AgentError("response too large")
+    except OSError as e:
+        raise AgentError(f"the agent is not running ({e.strerror or e})") from None
+    try:
+        resp = json.loads(buf.decode("utf-8", errors="replace"))
+    except ValueError:
+        raise AgentError("bad response from the agent") from None
+    if not resp.get("ok"):
+        raise AgentError(str(resp.get("error", "request failed")))
+    return resp
+
+
+def status() -> dict | None:
+    """The agent status, or None if it does not run."""
+    try:
+        return request({"cmd": "status"})
+    except AgentError:
+        return None
+
+
+def alerts(after: int = 0, include_info: bool = False, limit: int = 500) -> tuple[list[dict], int]:
+    """Events with a sequence number above ``after`` and the last sequence number."""
+    r = request({"cmd": "alerts", "after": after, "all": include_info, "limit": limit})
+    return list(r.get("events", [])), int(r.get("last_seq", 0))
+
+
+def stop() -> None:
+    request({"cmd": "stop"})
+
+
+def find_binary() -> Path | None:
+    """The wg-agent program: next to this package's repository build, in ~/.local/bin, or on PATH."""
+    root = Path(__file__).resolve().parent.parent
+    for c in (root / "rust" / "target" / "release" / "wg-agent", Path.home() / ".local" / "bin" / "wg-agent"):
+        if c.is_file() and os.access(c, os.X_OK):
+            return c
+    w = shutil.which("wg-agent")
+    return Path(w) if w else None
+
+
+def unit_installed() -> bool:
+    base = Path(os.environ.get("XDG_CONFIG_HOME") or Path.home() / ".config")
+    return (base / "systemd" / "user" / UNIT).is_file()
+
+
+def _systemctl(*args: str) -> subprocess.CompletedProcess:
+    return subprocess.run(["systemctl", "--user", *args], capture_output=True, text=True, timeout=20)
+
+
+def start() -> str:
+    """Start the agent: with systemd if the service is installed, else as a background process."""
+    if unit_installed() and shutil.which("systemctl"):
+        r = _systemctl("start", UNIT)
+        if r.returncode != 0:
+            raise AgentError(r.stderr.strip() or "systemctl start failed")
+        return "started with systemd"
+    exe = find_binary()
+    if exe is None:
+        raise AgentError("wg-agent was not found. Build it: cd rust && cargo build --release")
+    subprocess.Popen([str(exe), "run", "--quiet"], stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL,
+                     stderr=subprocess.DEVNULL, start_new_session=True)
+    return f"started {exe}"
+
+
+def install_service() -> str:
+    """Write the systemd user unit and enable it (start now and at each login)."""
+    exe = find_binary()
+    if exe is None:
+        raise AgentError("wg-agent was not found. Build it: cd rust && cargo build --release")
+    r = subprocess.run([str(exe), "service", "install"], capture_output=True, text=True, timeout=20)
+    if r.returncode != 0:
+        raise AgentError(r.stderr.strip() or "wg-agent service install failed")
+    for args in (("daemon-reload",), ("enable", "--now", UNIT)):
+        r = _systemctl(*args)
+        if r.returncode != 0:
+            raise AgentError(r.stderr.strip() or f"systemctl {' '.join(args)} failed")
+    return "The agent now starts at each login."

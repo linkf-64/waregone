@@ -60,10 +60,12 @@ class DashboardPage(Page):
         self.c_scan, self.v_scan, self.d_scan = card("Last scan")
         self.c_quar, self.v_quar, self.d_quar = card("Quarantine")
         self.c_sig, self.v_sig, self.d_sig = card("Signatures")
+        self.c_agent, self.v_agent, self.d_agent = card("Background agent")
         grid.addWidget(self.c_prot, 0, 0)
         grid.addWidget(self.c_scan, 0, 1)
         grid.addWidget(self.c_quar, 1, 0)
         grid.addWidget(self.c_sig, 1, 1)
+        grid.addWidget(self.c_agent, 2, 0)
         lay.addLayout(grid)
         row = QHBoxLayout()
         self.quick_btn = QPushButton("Quick scan")
@@ -98,10 +100,13 @@ class DashboardPage(Page):
         self.quick_btn.setEnabled(not busy)
         self.folder_btn.setEnabled(not busy)
 
-    def refresh(self, protection: str = "Off", protection_detail: str = "") -> None:  # type: ignore[override]
+    def refresh(self, protection: str = "Off", protection_detail: str = "",  # type: ignore[override]
+                agent: tuple[str, str] = ("Not running", "")) -> None:
         """Reload all cards."""
         self.v_prot.setText(protection)
         self.d_prot.setText(protection_detail)
+        self.v_agent.setText(agent[0])
+        self.d_agent.setText(agent[1])
         last = self.settings.get("last_scan")
         if last:
             self.v_scan.setText(last.get("result", "-"))
