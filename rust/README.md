@@ -10,6 +10,10 @@
 
 ## Build and test
 
+Needs Rust 1.95 or newer (yara-x needs it). CI (`.github/workflows/ci.yml`) runs fmt,
+clippy (warnings are errors) and the tests on Linux and Windows, checks Rust 1.95, runs the
+Python tests on Python 3.10 and 3.13, and runs all Python tests with the Rust binaries.
+
 ```bash
 cd rust
 cargo build --release          # binary: target/release/wg

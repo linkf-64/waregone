@@ -1,0 +1,130 @@
+# Build and test Waregone: the Rust core and the Python app.
+#
+# Jobs:
+#   rust         fmt, clippy (warnings are errors), tests; Linux and Windows
+#   rust-msrv    the minimum Rust version (rust/Cargo.toml rust-version) still builds
+#   python       the Python tests without the Rust binaries; oldest and newest Python
+#   integration  release build of the Rust binaries, then all Python tests (parity with
+#                the Rust scanner, the hybrid scan, quarantine, the real agent)
+#
+# The Windows jobs do not block yet ("continue-on-error"): the Rust code has cfg(windows)
+# parts that were never built on Windows. Remove continue-on-error when they are green.
+
+name: CI
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ci-${{ github.ref }}
+  cancel-in-progress: true
+
+env:
+  CARGO_TERM_COLOR: always
+  QT_QPA_PLATFORM: offscreen
+  PIP_DISABLE_PIP_VERSION_CHECK: "1"
+
+jobs:
+  rust:
+    name: Rust (${{ matrix.os }})
+    runs-on: ${{ matrix.os }}
+    continue-on-error: ${{ matrix.os == 'windows-latest' }}
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-latest, windows-latest]
+    defaults:
+      run:
+        working-directory: rust
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@stable
+        with:
+          components: rustfmt, clippy
+      - uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: rust
+      - name: Format
+        if: runner.os == 'Linux'
+        run: cargo fmt --all --check
+      - name: Clippy
+        run: cargo clippy --all-targets -- -D warnings
+      - name: Tests
+        run: cargo test
+      - name: Tests without YARA
+        run: cargo test -p wg-core --no-default-features
+
+  rust-msrv:
+    name: Rust 1.95 (minimum version)
+    runs-on: ubuntu-latest
+    defaults:
+      run:
+        working-directory: rust
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@1.95
+      - uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: rust
+      - run: cargo check --all-targets
+
+  python:
+    name: Python ${{ matrix.python }} (${{ matrix.os }})
+    runs-on: ${{ matrix.os }}
+    continue-on-error: ${{ matrix.os == 'windows-latest' }}
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - { os: ubuntu-latest, python: "3.10" }
+          - { os: ubuntu-latest, python: "3.13" }
+          - { os: windows-latest, python: "3.12" }
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: ${{ matrix.python }}
+          cache: pip
+          cache-dependency-path: pyproject.toml
+      - name: Libraries for Qt (offscreen)
+        if: runner.os == 'Linux'
+        run: sudo apt-get update && sudo apt-get install -y --no-install-recommends libegl1 libgl1 libxkbcommon0 libfontconfig1 libdbus-1-3
+      - name: Install
+        run: python -m pip install -e ".[all,dev]"
+      - name: Tests
+        run: python -m pytest -q
+
+  integration:
+    name: Rust + Python (Linux)
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@stable
+      - uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: rust
+      - name: Build the Rust binaries
+        working-directory: rust
+        run: cargo build --release
+      - uses: actions/setup-python@v5
+        with:
+          # 3.12: the Rust entropy matches CPython 3.12+ (compensated sum)
+          python-version: "3.12"
+          cache: pip
+          cache-dependency-path: pyproject.toml
+      - name: Libraries for Qt (offscreen)
+        run: sudo apt-get update && sudo apt-get install -y --no-install-recommends libegl1 libgl1 libxkbcommon0 libfontconfig1 libdbus-1-3
+      - name: Install
+        run: python -m pip install -e ".[all,dev]"
+      - name: Tests (with the Rust scanner, guard and agent)
+        run: python -m pytest -q
+      - name: The binaries do not flag themselves
+        run: |
+          ./rust/target/release/wg scan rust/target/release/wg
+          ./rust/target/release/wg scan rust/target/release/wg-agent

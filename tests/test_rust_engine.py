@@ -120,6 +120,7 @@ def test_gui_scan_task_uses_rust(home, tmp_path, monkeypatch):
     os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
     pytest.importorskip("PySide6")
     from waregone.gui.workers import scan_task
+    monkeypatch.delenv(rust_engine.ENV, raising=False)
 
     class Ctx:
         cancelled = False
