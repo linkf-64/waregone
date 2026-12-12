@@ -1,4 +1,4 @@
-# table	points	reason	regex  (same as SCRIPT_PATTERNS / SHELL_PATTERNS in Python)
+# table	points	reason or name	regex  (the same as the Python tables: SCRIPT_PATTERNS, SHELL_PATTERNS, elfscan.ELF_*, antimonitor, names.*_MONITORS)
 script	30	PowerShell encoded command	(?i-u)powershell[^\n]{0,80}-e(nc(odedcommand)?)?\s
 script	10	Base64 decoding in script	(?i-u)FromBase64String
 script	20	Dynamic code execution (IEX)	(?i-u)Invoke-Expression|\bIEX\b
@@ -16,3 +16,52 @@ shell	40	Cryptominer pool URL (stratum)	(?-u)stratum\+(tcp|ssl)://
 shell	40	Writes /etc/ld.so.preload (rootkit)	(?-u)/etc/ld\.so\.preload
 shell	20	Installs a cron job	(?-u)(crontab\s+-|>>?\s*/etc/cron|/var/spool/cron)
 shell	15	Installs a systemd service	(?-u)systemctl\s+enable|>\s*/etc/systemd/system/
+elfstr	35	References /etc/ld.so.preload (rootkit persistence)	(?-u)/etc/ld\.so\.preload
+elfstr	40	Cryptominer pool URL (stratum)	(?-u)stratum\+(tcp|ssl)://
+elfstr	20	Cryptominer keyword	(?i-u)xmrig|cryptonight|randomx
+elfstr	30	Reverse shell string (/dev/tcp/)	(?-u)/dev/tcp/
+elfstr	35	Interactive reverse shell command	(?-u)bash\s+-i\s*>&|sh\s+-i\s*<&
+elfstr	15	References ssh authorized_keys	(?-u)authorized_keys
+elfstr	10	Reads TracerPid (debugger check)	(?-u)TracerPid
+elfpersist	10	cron.d	(?-u)/etc/cron\.(d|daily|hourly)
+elfpersist	10	spool	(?-u)/var/spool/cron
+elfpersist	10	crontab	(?-u)/etc/crontab
+elfpersist	10	systemd	(?-u)/etc/systemd/system/
+elfpersist	10	enable	(?-u)systemctl\s+enable
+elfpersist	10	rc.local	(?-u)/etc/rc\.local
+elfpersist	10	init.d	(?-u)/etc/init\.d/
+marker	0	TracerPid	
+marker	0	UPX!	
+marker	0	$Info: This file is packed with the UPX	
+winmon	0	taskmgr.exe	
+winmon	0	procexp.exe	
+winmon	0	procexp64.exe	
+winmon	0	procexp64a.exe	
+winmon	0	processhacker.exe	
+winmon	0	systeminformer.exe	
+winmon	0	perfmon.exe	
+winmon	0	resmon.exe	
+winmon	0	procmon.exe	
+winmon	0	procmon64.exe	
+winmon	0	tcpview.exe	
+winmon	0	autoruns.exe	
+winmon	0	wireshark.exe	
+winmon	0	x64dbg.exe	
+winmon	0	x32dbg.exe	
+winmon	0	ollydbg.exe	
+winmon	0	ida.exe	
+winmon	0	ida64.exe	
+winmon	0	processlasso.exe	
+winmon	0	anvir.exe	
+winmon	0	prockiller.exe	
+linmon	0	htop	
+linmon	0	btop	
+linmon	0	atop	
+linmon	0	nmon	
+linmon	0	glances	
+linmon	0	iotop	
+linmon	0	gnome-system-monitor	
+linmon	0	ksysguard	
+linmon	0	plasma-systemmonitor	
+linmon	0	mission-center	
+procchk	0	proc check	(?-u)\b(pgrep|pidof|ps\s+(-\w+\s+)*(aux|-e|-A))\b|/proc/\d*\*?/(comm|cmdline|stat)\b|/proc/%d/(comm|cmdline)

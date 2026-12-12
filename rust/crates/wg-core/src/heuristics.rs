@@ -3,7 +3,7 @@
 //! file-name part of `waregone/system/masquerade.py::file_hits`.
 
 use crate::filetype::Kind;
-use regex::bytes::Regex as BytesRegex;
+pub use regex::bytes::Regex as BytesRegex;
 use regex::Regex;
 use std::sync::LazyLock;
 
@@ -28,6 +28,53 @@ fn table(name: &str) -> Vec<Pattern> {
             })
         })
         .collect()
+}
+
+/// The names (third column) of one table of the embedded data file.
+pub fn names(name: &str) -> Vec<String> {
+    crate::embedded::patterns_tsv()
+        .lines()
+        .filter(|l| !l.starts_with('#'))
+        .filter_map(|l| {
+            let mut f = l.splitn(4, '\t');
+            let (t, _pts, n) = (f.next()?, f.next()?, f.next()?);
+            (t == name).then(|| n.to_string())
+        })
+        .collect()
+}
+
+/// Shannon entropy in bits per byte, computed exactly as `waregone.util.shannon_entropy`
+/// in CPython 3.12+: counts in order of first appearance, compensated `sum()` (Neumaier).
+/// The same float result matters, because reasons show the value with 2 decimals.
+pub fn py_entropy(data: &[u8]) -> f64 {
+    if data.is_empty() {
+        return 0.0;
+    }
+    let mut counts = [0u64; 256];
+    let mut order: Vec<u8> = Vec::with_capacity(256);
+    for &b in data {
+        if counts[b as usize] == 0 {
+            order.push(b);
+        }
+        counts[b as usize] += 1;
+    }
+    let n = data.len() as f64;
+    let (mut total, mut comp) = (0.0f64, 0.0f64);
+    for b in order {
+        let p = counts[b as usize] as f64 / n;
+        let x = p * p.log2();
+        let t = total + x;
+        if total.abs() >= x.abs() {
+            comp += (total - t) + x;
+        } else {
+            comp += (x - t) + total;
+        }
+        total = t;
+    }
+    if comp != 0.0 && comp.is_finite() {
+        total += comp;
+    }
+    -total
 }
 
 /// Script content patterns (SCRIPT_PATTERNS in Python). `(?-u)`: raw bytes like Python.

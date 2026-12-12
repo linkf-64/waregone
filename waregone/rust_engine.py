@@ -2,7 +2,8 @@
 
 `wg scan --jsonl` does hashes, YARA rules and heuristics on all CPUs. Python then:
 
-- rescans the files that need deep analysis (PE, ELF, ZIP, OLE; `details.deep_analysis`),
+- rescans the files whose deep analysis is not in Rust yet (PE, ZIP, OLE: Rust sets
+  `details.deep_analysis` to NOT_IN_RUST; ELF is analysed in Rust),
 - runs the optional engines (ClamAV, VirusTotal) on the results, as `Scanner` does.
 
 So the results are the same as `Scanner.scan`, only faster. The environment variable
@@ -21,6 +22,8 @@ from typing import Callable, Iterator
 from .scanner import SIG_DIR, Finding, Scanner
 
 ENV = "WAREGONE_WG"
+# `details.deep_analysis` value of wg for kinds that only Python analyses in depth.
+NOT_IN_RUST = "not in the Rust scanner yet"
 
 
 def find_rust_binary(name: str) -> Path | None:
@@ -87,7 +90,8 @@ class HybridScan:
                     kind = msg.get("type")
                     if kind == "finding":
                         f = Finding(**msg["data"])
-                        if f.verdict != "error" and "deep_analysis" in f.details:
+                        if f.verdict != "error" and \
+                                str(f.details.get("deep_analysis", "")).startswith(NOT_IN_RUST):
                             deep.append(f.path)   # Python gives the full result later
                             continue
                         if external and f.verdict != "error":

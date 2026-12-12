@@ -115,16 +115,33 @@ The app scans with `wg` when it finds the program (`rust/target/release/wg`,
 Settings > Scan engine: "Automatic" or "Python only". `waregone/rust_engine.py`:
 
 1. `wg scan --jsonl` scans all files on all CPUs.
-2. Files with `details.deep_analysis` (PE, ELF, ZIP, OLE) are scanned again by Python.
+2. Files whose deep analysis is not in Rust yet (PE, ZIP, OLE: `details.deep_analysis`
+   starts with "not in the Rust scanner yet") are scanned again by Python.
 3. ClamAV and VirusTotal (if on) run in Python on the `wg` results.
 
 The results are the same as a Python-only scan (`tests/test_rust_engine.py`).
-The deep analysis in Python is now the slow part (about 75 ms for each ELF file):
 
-| Folder | Files | Deep files | `wg` only | App (hybrid) | Python only |
-|---|---|---|---|---|---|
-| `/usr/lib/python3.14` | 5,122 | 172 | 0.2 s | 6.0 s | 15.2 s |
-| A desktop folder | 66,214 | 1,201 | 19 s | 145 s | |
+| Folder | Files | Rescanned by Python | Before the ELF port | Now |
+|---|---|---|---|---|
+| `/usr/lib/python3.14` | 5,122 | 1 | 6.0 s | 1.3 s |
+| A desktop folder | 66,214 | 47 | 145 s | 25.7 s |
+| A projects folder | 31,195 | 16 | | 17.7 s |
+
+## ELF analysis
+
+`wg-core/src/elf.rs` does the same checks as `waregone/detect/elfscan.py`: suspicious
+strings, persistence paths, UPX, no section headers, high-entropy sections, statically
+linked and stripped, ptrace, LD_PRELOAD hook exports and the reverse-shell imports.
+Python uses pyelftools 0.33. A file that pyelftools cannot read is "Malformed ELF", and
+the checks after the error do not run. The Rust parser does the same reads and checks in
+the same order, so it gives the same result also for broken files. The entropy is
+computed as in CPython 3.12 (compensated `sum`), so the values in the reasons are the same.
+
+Test result: 600 system files and 600 damaged ELF files (cut short, random bytes
+changed; 206 of them "Malformed ELF") gave the same score, reasons and details in both.
+
+`wg-core/src/antimonitor.rs` does the anti-monitoring check for ELF files and scripts
+(Python `antimonitor.static_hits`). Before, Rust did not do it for scripts.
 
 ## Self-detection
 
@@ -136,7 +153,7 @@ is in `crates/wg-core/data/patterns.tsv`. It must stay the same as `SCRIPT_PATTE
 
 ## Differences from Python (today)
 
-- No deep analysis of PE, ELF, ZIP and OLE files yet, and no PE masquerade and
+- No deep analysis of PE, ZIP and OLE files yet, and no PE masquerade and PE
   anti-monitoring checks. For these kinds, Python can give a higher score.
   `details.deep_analysis` tells you when this applies.
 - No ClamAV and no VirusTotal.

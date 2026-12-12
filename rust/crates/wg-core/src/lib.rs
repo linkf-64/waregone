@@ -4,6 +4,8 @@
 //! results as its Python version (see `tests/test_rust_parity.py` in the repository).
 
 pub mod allowlist;
+pub mod antimonitor;
+pub mod elf;
 mod embedded;
 pub mod filetype;
 pub mod hash;

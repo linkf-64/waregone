@@ -7,8 +7,10 @@
 //! 4. Double extension, script and shell patterns, file-name tricks
 //! 5. Reduced points in text/source/skip files are capped below "suspicious"
 //!
-//! Not in Rust yet: PE/ELF/ZIP/OLE deep analysis, the PE masquerade and anti-monitoring
-//! checks, ClamAV and VirusTotal.
+//! 6. ELF deep analysis (`elf.rs`), file-name tricks, anti-monitoring (ELF and scripts)
+//!
+//! Not in Rust yet: PE/ZIP/OLE deep analysis, the PE masquerade and PE anti-monitoring
+//! checks, ClamAV and VirusTotal. These files get `details.deep_analysis` = [`NOT_IN_RUST`].
 
 use crate::allowlist::Allowlist;
 use crate::filetype::{classify, suffix, Kind};
@@ -28,6 +30,10 @@ use std::path::{Path, PathBuf};
 pub const DEFAULT_THRESHOLD: u32 = 50;
 /// YARA and the patterns see the first 4 MiB of each file.
 pub const HEAD_SIZE: usize = 4 << 20;
+/// Larger PE/ELF/ZIP/OLE files get no deep analysis (`DEFAULT_MAX_DEEP` in Python).
+pub const MAX_DEEP: u64 = 64 << 20;
+/// `details.deep_analysis` for kinds that only Python analyses in depth today.
+pub const NOT_IN_RUST: &str = "not in the Rust scanner yet (use waregone scan)";
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
 #[serde(rename_all = "lowercase")]
@@ -324,12 +330,21 @@ impl Worker<'_> {
             .map(|n| n.to_string_lossy().into_owned())
             .unwrap_or_default();
         let full = f.path.clone();
-        self.analyze(&mut f, &name, &full, &head);
+        if let Err(e) = self.analyze(&mut f, &name, &full, &head, size) {
+            return Finding::error(path, e.to_string());
+        }
         f.verdict = sc.verdict(f.score);
         f
     }
 
-    fn analyze(&mut self, f: &mut Finding, name: &str, full_path: &str, head: &[u8]) {
+    fn analyze(
+        &mut self,
+        f: &mut Finding,
+        name: &str,
+        full_path: &str,
+        head: &[u8],
+        size: u64,
+    ) -> io::Result<()> {
         let sc = self.sc;
         let kind = classify(name, head);
         f.detail("kind", kind.as_str());
@@ -423,15 +438,34 @@ impl Worker<'_> {
             }
         }
 
-        if matches!(kind, Kind::Pe | Kind::Elf | Kind::Zip | Kind::Ole) {
+        let deep_kind = matches!(kind, Kind::Pe | Kind::Elf | Kind::Zip | Kind::Ole);
+        if deep_kind && size > MAX_DEEP {
             f.detail(
                 "deep_analysis",
-                "not in the Rust scanner yet (use waregone scan)",
+                format!("skipped: file larger than {} MB", MAX_DEEP >> 20),
             );
+        } else if kind == Kind::Elf {
+            let whole;
+            let data: &[u8] = if head.len() as u64 == size {
+                head
+            } else {
+                whole = std::fs::read(full_path)?;
+                &whole
+            };
+            let (hits, det) = crate::elf::analyze_elf(data, head);
+            for (pts, why) in hits {
+                f.add(pts, why);
+            }
+            f.details.extend(det);
+        } else if deep_kind {
+            f.detail("deep_analysis", NOT_IN_RUST);
         }
 
         for (pts, why) in h::name_hits(name) {
             f.add(pts as i64, why);
+        }
+        for (pts, why) in crate::antimonitor::static_hits(head, kind) {
+            f.add(pts, why);
         }
 
         if h::capped(kind) {
@@ -439,6 +473,7 @@ impl Worker<'_> {
             weak = weak.min(limit.max(0));
         }
         f.add_points(weak);
+        Ok(())
     }
 
     #[cfg(feature = "yara")]

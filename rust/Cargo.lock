@@ -2868,6 +2868,7 @@ dependencies = [
 name = "wg-core"
 version = "0.6.0-dev"
 dependencies = [
+ "flate2",
  "rayon",
  "regex",
  "serde",

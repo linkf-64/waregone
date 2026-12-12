@@ -8,7 +8,7 @@ from pathlib import Path
 
 import pytest
 
-from test_detect_samples import build_elf, build_pe, home, make_zip  # noqa: F401  (home: fixture)
+from test_detect_samples import build_elf, build_elf_no_sections, build_pe, home, make_zip  # noqa: F401  (home: fixture)
 from waregone import rust_engine
 from waregone.scanner import EICAR, Scanner
 
@@ -61,7 +61,7 @@ def test_same_results_as_python(home, tmp_path):
     hy = rust_engine.HybridScan(wg=WG, scanner=sc)
     rs = sorted(key(f) for f in hy.run([data]))
     assert rs == py
-    assert hy.deep == 3        # PE, ELF and ZIP went to Python
+    assert hy.deep == 2        # PE and ZIP went to Python (ELF is analysed in Rust)
     assert hy.errors == []
     assert any(v == "malicious" for _, _, v, *_ in rs)
 
@@ -143,3 +143,50 @@ def test_gui_scan_task_uses_rust(home, tmp_path, monkeypatch):
     assert items_rs == items_py
     for k in ("scanned", "clean", "threats"):
         assert s_rs[k] == s_py[k], k
+
+
+ELF_SAMPLES = {
+    "plain": build_elf(b"hello world", [(".text", b"\x90" * 100)]),
+    "entropy": build_elf(b"", [(".blob", bytes(range(256)) * 80), (".blob2", os.urandom(20000)),
+                               (".blob3", os.urandom(9000))]),
+    "stripped": build_elf(b"", [(".text", b"\x90" * 100)], etype=2),
+    "symtab": build_elf(b"", [(".text", b"\x90" * 100)], symtab=True),
+    "no_sections": build_elf_no_sections(b"UPX! packed"),
+    "miner": build_elf(b"stratum+tcp://pool XMRig /etc/cron.d/x /etc/rc.local systemctl  enable",
+                       [(".text", b"x" * 10)], dynsyms=[]),
+    "ptrace": build_elf(b"TracerPid", [(".text", b"x" * 10)], dynsyms=[("ptrace", False)]),
+    "ptrace2": build_elf(b"", [(".text", b"x" * 10)], dynsyms=[("ptrace", False), ("", False)]),
+    "hook.so": build_elf(b"", [(".text", b"x" * 10)], etype=3, dynsyms=[
+        ("dlsym", False), ("readdir", True), ("fopen", True), ("stat", True), ("unlink", True),
+        ("accept", True), ("getdents64", True)]),
+    "rshell": build_elf(b"/dev/tcp/10.0.0.1/4444 bash -i >& x", [(".text", b"x" * 10)], dynsyms=[
+        ("socket", False), ("connect", False), ("dup2", False), ("execve", False)]),
+    "monitors": build_elf(b"htop\0btop\0glances\0nmon\0iotop", [(".text", b"x" * 10)], dynsyms=[]),
+    "truncated": build_elf(b"", [(".text", b"x" * 10)], dynsyms=[("a", True)])[:-30],
+    "bad_class": b"\x7fELF\x03" + b"\0" * 100,
+    "tiny": b"\x7fELF",
+}
+
+
+@needs_wg
+def test_elf_analysis_same_as_python(home, tmp_path):
+    data = tmp_path / "elf"
+    data.mkdir()
+    for name, blob in ELF_SAMPLES.items():
+        (data / name).write_bytes(blob)
+    sc = Scanner()
+    strip = lambda d: {k: v for k, v in d.items() if k != "elf_error"}  # noqa: E731
+    py = {Path(f.path).name: f for f in sc.scan(data)}
+    hy = rust_engine.HybridScan(wg=WG, scanner=sc)
+    rs = {Path(f.path).name: f for f in hy.run([data])}
+    assert hy.deep == 0
+    assert rs.keys() == py.keys() == ELF_SAMPLES.keys()
+    for name in py:
+        a, b = py[name], rs[name]
+        assert (a.score, a.verdict, a.reasons, strip(a.details)) == \
+               (b.score, b.verdict, b.reasons, strip(b.details)), name
+    reasons = " ".join(r for f in rs.values() for r in f.reasons)
+    for want in ("High-entropy ELF section", "Statically linked", "no section headers", "UPX",
+                 "Persistence paths", "TracerPid", "Imports ptrace", "LD_PRELOAD hook",
+                 "Reverse shell pattern", "process-monitoring tools", "Malformed ELF"):
+        assert want in reasons, want

@@ -39,7 +39,7 @@ Status on 2026-12-12:
 |---|---|
 | 1 | Done (`wg hash`, `wg scan`) |
 | 2 | Done (`wg guard`, `fake-ransom`) |
-| 3 | YARA done. The app scans with `wg` (Python does the deep analysis). Open: CI on Linux and Windows |
+| 3 | YARA and ELF analysis done. The app scans with `wg` (Python does PE/ZIP/OLE). Open: CI on Linux and Windows |
 | 4 | `wg-agent`, systemd user unit and the app page done. Open: Windows |
 
 ## Safety
