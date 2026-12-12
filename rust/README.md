@@ -3,7 +3,9 @@
 | Crate | Kind | Contents |
 |---|---|---|
 | `wg-core` | library | SHA-256 hashing, hash lists, folder walk, file kinds, YARA rules (yara-x), heuristics, allowlist, the scanner |
-| `wg` | binary | `wg hash`, `wg scan` |
+| `wg-guard` | library | Ransomware guard: mass-encryption detector, canary files, process attribution, safe suspend/kill, folder watcher |
+| `wg` | binary | `wg hash`, `wg scan`, `wg guard` |
+| `fake-ransom` | binary (test tool) | Safe ransomware simulator. Works only in its own sandbox in the temp folder |
 
 ## Build and test
 
@@ -31,7 +33,44 @@ The Python parity test runs when the binary exists:
 | `wg scan PATH --json` | The same JSON keys as `waregone scan --json` |
 | `wg scan PATH -j N` | N threads (0 = one for each CPU, the default) |
 
+| `wg guard DIR...` | Watch folders: mass encryption, canary files, malware drops. Events also go to `$WAREGONE_HOME/events.log` |
+| `wg guard DIR --response suspend` | Also suspend the attacking process (`kill`: suspend, then kill) |
+
 Exit codes: 0 no threats, 1 threats found, 2 error. These are the same as the Python version.
+
+## `wg guard`
+
+The same signals, points and texts as `waregone watch`:
+
+| Signal | Points |
+|---|---|
+| File created or changed | 0.5 each, at most 30 |
+| High-entropy content that does not match the extension | 10 each |
+| Rename to the same new, unknown extension (5 or more files) | 5 each |
+| Ransom-note name / name and ransom words | 15 / 40 (notes at most 80) |
+| Score 100 or more in 10 s | `mass_encryption` alert |
+| Any change to a canary file | `canary_touched` alert |
+
+The guard acts on a process only for these two alerts, only when the process has a file in
+the watched folder open, at most 3 processes, and never on a protected or own process.
+
+Test it safely:
+
+```bash
+fake-ransom prepare /tmp/wg-sandbox --files 60
+wg guard /tmp/wg-sandbox --response suspend &
+fake-ransom attack /tmp/wg-sandbox --delay-ms 20 --linger 15
+```
+
+In this test, the guard suspended the simulator after 3 of 62 files: the first file it
+touched was the canary `!000_waregone_canary.docx`.
+
+Guard differences from Python:
+
+- No quarantine of malicious files yet (alert only).
+- Open-file attribution is Linux only (`/proc`). On Windows only the weak "top writer"
+  guess is available, so the guard does not act on a process there yet.
+- `--response suspend` is not available on Windows yet (`kill` works).
 
 ## Differences from Python (today)
 
