@@ -1,0 +1,115 @@
+"""Scan with the Rust scanner `wg`, and use Python only for what Rust cannot do yet.
+
+`wg scan --jsonl` does hashes, YARA rules and heuristics on all CPUs. Python then:
+
+- rescans the files that need deep analysis (PE, ELF, ZIP, OLE; `details.deep_analysis`),
+- runs the optional engines (ClamAV, VirusTotal) on the results, as `Scanner` does.
+
+So the results are the same as `Scanner.scan`, only faster. The environment variable
+WAREGONE_WG selects the `wg` program; WAREGONE_WG=off always uses Python.
+"""
+from __future__ import annotations
+
+import json
+import os
+import shutil
+import subprocess
+import tempfile
+from pathlib import Path
+from typing import Callable, Iterator
+
+from .scanner import SIG_DIR, Finding, Scanner
+
+ENV = "WAREGONE_WG"
+
+
+def find_rust_binary(name: str) -> Path | None:
+    """A Rust program of this project: the repository build, ~/.local/bin, or PATH."""
+    root = Path(__file__).resolve().parent.parent
+    for c in (root / "rust" / "target" / "release" / name, Path.home() / ".local" / "bin" / name):
+        if c.is_file() and os.access(c, os.X_OK):
+            return c
+    w = shutil.which(name)
+    return Path(w) if w else None
+
+
+def find_wg() -> Path | None:
+    """The `wg` program, or None (not built, or WAREGONE_WG=off)."""
+    env = os.environ.get(ENV, "").strip()
+    if env.lower() in ("off", "0", "no", "python"):
+        return None
+    if env:
+        p = Path(env)
+        return p if p.is_file() and os.access(p, os.X_OK) else None
+    return find_rust_binary("wg")
+
+
+class HybridScan:
+    """One scan with `wg` plus Python. Use :meth:`run`, then read the counters.
+
+    `errors`: paths that could not be scanned. `deep`: files that Python rescanned.
+    """
+
+    def __init__(self, threshold: int = 50, exclude: tuple[Path, ...] = (), *,
+                 wg: Path | None = None, scanner: Scanner | None = None) -> None:
+        self.wg = wg or find_wg()
+        if self.wg is None:
+            raise FileNotFoundError("the Rust scanner wg is not available")
+        self.threshold = threshold
+        self.exclude = tuple(Path(e) for e in exclude)
+        self.scanner = scanner or Scanner(threshold=threshold)
+        self.errors: list[str] = []
+        self.deep = 0
+        self.notes = ""
+
+    def command(self, paths: list[Path]) -> list[str]:
+        cmd = [str(self.wg), "scan", *map(str, paths), "--jsonl", "--threshold", str(self.threshold)]
+        for e in (SIG_DIR, *self.exclude):
+            cmd += ["--exclude", str(e)]
+        return cmd
+
+    def run(self, paths: list[Path], cancelled: Callable[[], bool] = lambda: False,
+            on_phase: Callable[[str], None] | None = None) -> Iterator[Finding]:
+        """Yield one Finding for each file. Stops soon after ``cancelled()`` is true."""
+        deep: list[str] = []
+        done = False
+        sc = self.scanner
+        external = sc.clam is not None or sc.vt is not None
+        with tempfile.TemporaryFile() as err:
+            proc = subprocess.Popen(self.command(paths), stdout=subprocess.PIPE, stderr=err,
+                                    stdin=subprocess.DEVNULL)
+            try:
+                assert proc.stdout is not None
+                for line in proc.stdout:
+                    if cancelled():
+                        return
+                    msg = json.loads(line)
+                    kind = msg.get("type")
+                    if kind == "finding":
+                        f = Finding(**msg["data"])
+                        if f.verdict != "error" and "deep_analysis" in f.details:
+                            deep.append(f.path)   # Python gives the full result later
+                            continue
+                        if external and f.verdict != "error":
+                            sc._external_engines(f, Path(f.path))
+                            sc._verdict(f)
+                        yield f
+                    elif kind == "error":
+                        self.errors.append(f"{msg['path']}: {msg['message']}")
+                    elif kind == "done":
+                        done = True
+            finally:
+                if proc.poll() is None:
+                    proc.kill()
+                proc.wait()
+                err.seek(0)
+                self.notes = err.read().decode(errors="replace").strip()
+        if not done:
+            self.errors.append(f"wg stopped early (exit code {proc.returncode}). {self.notes}".strip())
+        if deep and on_phase:
+            on_phase(f"Deep analysis of {len(deep)} file(s)")
+        for p in deep:
+            if cancelled():
+                return
+            self.deep += 1
+            yield sc._safe_scan(Path(p))

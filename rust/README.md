@@ -33,6 +33,7 @@ The Python parity test runs when the binary exists:
 | `wg scan PATH --no-yara` | Only the built-in EICAR check (no YARA) |
 | `wg scan PATH --json` | The same JSON keys as `waregone scan --json` |
 | `wg scan PATH -j N` | N threads (0 = one for each CPU, the default) |
+| `wg scan PATH... --jsonl` | One JSON line for each file as soon as it is scanned (also clean files), then `{"type":"done",...}`. The desktop app uses this |
 | `wg guard DIR...` | Watch folders: mass encryption, canary files, malware drops. Events also go to `$WAREGONE_HOME/events.log` |
 | `wg guard DIR --response suspend` | Also suspend the attacking process (`kill`: suspend, then kill) |
 
@@ -106,6 +107,24 @@ Socket: `$WG_AGENT_SOCKET`, else `$XDG_RUNTIME_DIR/waregone/agent.sock`. The fol
 | `{"cmd":"status"}` | paths, response, uptime, event and alert counts, last alert |
 | `{"cmd":"alerts","after":N,"limit":M,"alerts_only":true}` | events with a sequence number above N |
 | `{"cmd":"stop"}` | the agent stops |
+
+## The desktop app uses `wg`
+
+The app scans with `wg` when it finds the program (`rust/target/release/wg`,
+`~/.local/bin/wg` or PATH; `WAREGONE_WG` sets the path, `WAREGONE_WG=off` turns it off).
+Settings > Scan engine: "Automatic" or "Python only". `waregone/rust_engine.py`:
+
+1. `wg scan --jsonl` scans all files on all CPUs.
+2. Files with `details.deep_analysis` (PE, ELF, ZIP, OLE) are scanned again by Python.
+3. ClamAV and VirusTotal (if on) run in Python on the `wg` results.
+
+The results are the same as a Python-only scan (`tests/test_rust_engine.py`).
+The deep analysis in Python is now the slow part (about 75 ms for each ELF file):
+
+| Folder | Files | Deep files | `wg` only | App (hybrid) | Python only |
+|---|---|---|---|---|---|
+| `/usr/lib/python3.14` | 5,122 | 172 | 0.2 s | 6.0 s | 15.2 s |
+| A desktop folder | 66,214 | 1,201 | 19 s | 145 s | |
 
 ## Self-detection
 

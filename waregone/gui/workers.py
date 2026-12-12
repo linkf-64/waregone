@@ -92,10 +92,12 @@ def shutdown_workers(timeout_ms: int = 5000) -> None:
         w.wait(timeout_ms)
 
 
-def scan_task(paths: list[Path], threshold: int,
-              exclude: tuple[Path, ...] = ()) -> Callable[[TaskContext], dict]:
+def scan_task(paths: list[Path], threshold: int, exclude: tuple[Path, ...] = (),
+              engine: str = "auto") -> Callable[[TaskContext], dict]:
     """Build a task function that scans files and folders.
 
+    ``engine``: "auto" uses the Rust scanner ``wg`` when it is available (Python still does
+    the deep analysis and ClamAV/VirusTotal), "python" uses only Python.
     Non-clean findings are sent with ``ctx.item``. The result is a summary dict.
     """
 
@@ -104,7 +106,7 @@ def scan_task(paths: list[Path], threshold: int,
 
         sc = Scanner(threshold=threshold)
         summary: dict[str, Any] = {"scanned": 0, "clean": 0, "threats": 0, "errors": [],
-                                   "cancelled": False}
+                                   "cancelled": False, "engine": "python"}
         last = 0.0
 
         def handle(f) -> None:
@@ -121,20 +123,35 @@ def scan_task(paths: list[Path], threshold: int,
                 last = now
                 ctx.progress(summary["scanned"], f.path)
 
-        for root in paths:
-            if ctx.cancelled:
-                break
-            root = Path(root)
-            try:
-                if root.is_file():
-                    handle(sc.scan_file(root))
-                else:
-                    for f in sc.scan(root, exclude=exclude):
-                        handle(f)
-                        if ctx.cancelled:
-                            break
-            except OSError as exc:  # FileNotFoundError is an OSError
-                summary["errors"].append(f"{root}: {exc}")
+        hybrid = None
+        if engine == "auto":
+            from waregone import rust_engine
+            wg = rust_engine.find_wg()
+            if wg is not None:
+                hybrid = rust_engine.HybridScan(threshold, exclude, wg=wg, scanner=sc)
+
+        if hybrid is not None:
+            summary["engine"] = "rust"
+            for f in hybrid.run([Path(p) for p in paths], cancelled=lambda: ctx.cancelled,
+                                on_phase=lambda m: ctx.progress(summary["scanned"], m)):
+                handle(f)
+            summary["errors"].extend(hybrid.errors)
+            summary["deep"] = hybrid.deep
+        else:
+            for root in paths:
+                if ctx.cancelled:
+                    break
+                root = Path(root)
+                try:
+                    if root.is_file():
+                        handle(sc.scan_file(root))
+                    else:
+                        for f in sc.scan(root, exclude=exclude):
+                            handle(f)
+                            if ctx.cancelled:
+                                break
+                except OSError as exc:  # FileNotFoundError is an OSError
+                    summary["errors"].append(f"{root}: {exc}")
         summary["cancelled"] = ctx.cancelled
         ctx.progress(summary["scanned"], "")
         return summary

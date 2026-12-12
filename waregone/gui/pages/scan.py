@@ -155,7 +155,8 @@ class ScanPage(Page):
         self.status.setText("Starting...")
         vault = self.settings.vault
         self._worker = start_worker(
-            scan_task(paths, self.threshold.value(), exclude=(vault,)),
+            scan_task(paths, self.threshold.value(), exclude=(vault,),
+                      engine=str(self.settings.get("scan_engine"))),
             on_item=self._on_finding, on_progress=self._on_progress,
             on_done=self._on_done, on_error=self._on_error, on_finished=self._on_finished)
         return True
@@ -206,8 +207,9 @@ class ScanPage(Page):
         result = "Cancelled" if summary["cancelled"] else (
             f"{summary['threats']} threat(s) found" if summary["threats"] else "No threats found")
         errs = len(summary["errors"])
+        engine = " Engine: Rust + Python." if summary.get("engine") == "rust" else ""
         self.status.setText(f"{result}. Files scanned: {summary['scanned']}"
-                            + (f". Errors: {errs}" if errs else "."))
+                            + (f". Errors: {errs}." if errs else ".") + engine)
         if errs:
             self.status.setToolTip("\n".join(summary["errors"]))
         if not summary["cancelled"]:

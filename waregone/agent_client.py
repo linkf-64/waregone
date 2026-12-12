@@ -88,12 +88,8 @@ def stop() -> None:
 
 def find_binary() -> Path | None:
     """The wg-agent program: next to this package's repository build, in ~/.local/bin, or on PATH."""
-    root = Path(__file__).resolve().parent.parent
-    for c in (root / "rust" / "target" / "release" / "wg-agent", Path.home() / ".local" / "bin" / "wg-agent"):
-        if c.is_file() and os.access(c, os.X_OK):
-            return c
-    w = shutil.which("wg-agent")
-    return Path(w) if w else None
+    from .rust_engine import find_rust_binary
+    return find_rust_binary("wg-agent")
 
 
 def unit_installed() -> bool:

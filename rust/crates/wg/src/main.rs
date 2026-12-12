@@ -1,8 +1,10 @@
 //! `wg`: the Waregone command line in Rust.
 //!
 //!   wg hash FILE...          SHA-256, same output as `sha256sum`
-//!   wg scan PATH [--json]    hashes, YARA rules and heuristics;
+//!   wg scan PATH... [--json] hashes, YARA rules and heuristics;
 //!                            exit code 0 clean, 1 threats, 2 error
+//!   wg scan PATH... --jsonl  one JSON line for each file as soon as it is scanned
+//!                            (used by the desktop app)
 //!   wg guard DIR...          ransomware guard: mass encryption, canaries, malware drops
 
 use clap::{Args, Parser, Subcommand};
@@ -55,11 +57,17 @@ struct GuardArgs {
 
 #[derive(Args)]
 struct ScanArgs {
-    /// File or folder to scan
-    path: PathBuf,
+    /// Files or folders to scan
+    #[arg(required = true)]
+    paths: Vec<PathBuf>,
     /// Print JSON (the same keys as `waregone scan --json`)
-    #[arg(long)]
+    #[arg(long, conflicts_with = "jsonl")]
     json: bool,
+    /// Stream one JSON object per line: {"type":"finding","data":{...}} for every file
+    /// (also clean ones), {"type":"error",...} for a path that cannot be scanned and
+    /// {"type":"done",...} at the end
+    #[arg(long)]
+    jsonl: bool,
     /// Also show clean files
     #[arg(long)]
     all: bool,
@@ -145,18 +153,24 @@ fn cmd_scan(a: ScanArgs) -> u8 {
     }
     // Never scan our own signatures or the quarantine (same as the Python version).
     let mut exclude = vec![home::user_signature_dir(), home::default_vault()];
-    exclude.extend(a.exclude);
-    let results: Vec<Finding> = match scanner.scan(&a.path, &exclude, a.jobs) {
-        Ok(r) => r,
-        Err(e) if e.kind() == io::ErrorKind::NotFound => {
-            eprintln!("error: no such file or folder: {}", a.path.display());
-            return 2;
+    exclude.extend(a.exclude.iter().cloned());
+    if a.jsonl {
+        return scan_jsonl(&scanner, &a.paths, &exclude, a.jobs);
+    }
+    let mut results: Vec<Finding> = Vec::new();
+    for path in &a.paths {
+        match scanner.scan(path, &exclude, a.jobs) {
+            Ok(r) => results.extend(r),
+            Err(e) if e.kind() == io::ErrorKind::NotFound => {
+                eprintln!("error: no such file or folder: {}", path.display());
+                return 2;
+            }
+            Err(e) => {
+                eprintln!("error: {e}");
+                return 2;
+            }
         }
-        Err(e) => {
-            eprintln!("error: {e}");
-            return 2;
-        }
-    };
+    }
     let flagged = results.iter().filter(|f| f.verdict.is_flagged()).count();
     let shown: Vec<&Finding> = results
         .iter()
@@ -175,6 +189,77 @@ fn cmd_scan(a: ScanArgs) -> u8 {
     }
     if flagged > 0 {
         1
+    } else {
+        0
+    }
+}
+
+/// Stream results as JSON lines. A writer thread prints them and flushes at least every
+/// 50 ms, so the reader sees progress while the scan runs.
+fn scan_jsonl(scanner: &Scanner, paths: &[PathBuf], exclude: &[PathBuf], jobs: usize) -> u8 {
+    use serde_json::json;
+    use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
+    use std::sync::mpsc;
+    use std::time::{Duration, Instant};
+
+    let (tx, rx) = mpsc::channel::<String>();
+    let flagged = AtomicUsize::new(0);
+    let scanned = AtomicUsize::new(0);
+    let closed = AtomicBool::new(false); // the reader went away (broken pipe)
+    let writer = std::thread::spawn(move || {
+        let mut out = io::BufWriter::new(io::stdout().lock());
+        let mut last = Instant::now();
+        loop {
+            match rx.recv_timeout(Duration::from_millis(50)) {
+                Ok(line) => {
+                    if writeln!(out, "{line}").is_err() {
+                        return false;
+                    }
+                }
+                Err(mpsc::RecvTimeoutError::Timeout) => {}
+                Err(mpsc::RecvTimeoutError::Disconnected) => return out.flush().is_ok(),
+            }
+            if last.elapsed() >= Duration::from_millis(50) {
+                if out.flush().is_err() {
+                    return false;
+                }
+                last = Instant::now();
+            }
+        }
+    });
+    let mut errors = 0usize;
+    for path in paths {
+        if closed.load(Ordering::Relaxed) {
+            break;
+        }
+        let r = scanner.scan_each(path, exclude, jobs, |f| {
+            scanned.fetch_add(1, Ordering::Relaxed);
+            if f.verdict.is_flagged() {
+                flagged.fetch_add(1, Ordering::Relaxed);
+            }
+            let line = json!({"type": "finding", "data": f}).to_string();
+            if tx.send(line).is_err() {
+                closed.store(true, Ordering::Relaxed);
+            }
+        });
+        if let Err(e) = r {
+            errors += 1;
+            let line = json!({"type": "error", "path": path, "message": e.to_string()});
+            let _ = tx.send(line.to_string());
+        }
+    }
+    let flagged = flagged.into_inner();
+    let done = json!({"type": "done", "scanned": scanned.into_inner(),
+                      "threats": flagged, "errors": errors});
+    let _ = tx.send(done.to_string());
+    drop(tx);
+    if !writer.join().unwrap_or(false) {
+        return 2;
+    }
+    if flagged > 0 {
+        1
+    } else if errors > 0 {
+        2
     } else {
         0
     }

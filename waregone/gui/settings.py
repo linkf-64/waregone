@@ -20,6 +20,7 @@ class Settings:
     DEFAULTS: dict[str, Any] = {
         "vault": "",
         "threshold": 50,
+        "scan_engine": "auto",
         "vt_api_key": "",
         "theme": "system",
         "watch_paths": [],

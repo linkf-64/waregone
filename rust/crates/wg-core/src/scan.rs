@@ -236,6 +236,36 @@ impl Scanner {
 
     /// Scan `root` (a file or a folder) with `jobs` threads (0 = one for each CPU).
     /// The results are in walk order. Returns `Err(NotFound)` if `root` does not exist.
+    /// Like [`Scanner::scan`], but gives each result to `each` as soon as it is ready
+    /// (in no fixed order). `each` runs on the worker threads.
+    pub fn scan_each<F>(
+        &self,
+        root: &Path,
+        exclude: &[PathBuf],
+        jobs: usize,
+        each: F,
+    ) -> io::Result<()>
+    where
+        F: Fn(Finding) + Sync,
+    {
+        let items: Vec<WalkItem> = walk::files(root, exclude)?.collect();
+        if jobs == 1 {
+            let mut w = self.worker();
+            items.into_iter().for_each(|i| each(w.scan_item(i)));
+            return Ok(());
+        }
+        let pool = rayon::ThreadPoolBuilder::new()
+            .num_threads(jobs)
+            .build()
+            .map_err(|e| io::Error::other(e.to_string()))?;
+        pool.install(|| {
+            items
+                .into_par_iter()
+                .for_each_init(|| self.worker(), |w, i| each(w.scan_item(i)))
+        });
+        Ok(())
+    }
+
     pub fn scan(&self, root: &Path, exclude: &[PathBuf], jobs: usize) -> io::Result<Vec<Finding>> {
         let items: Vec<WalkItem> = walk::files(root, exclude)?.collect();
         if jobs == 1 {
