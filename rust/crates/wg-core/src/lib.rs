@@ -12,6 +12,7 @@ pub mod hash;
 pub mod hashlist;
 pub mod heuristics;
 pub mod home;
+pub mod quarantine;
 #[cfg(feature = "yara")]
 pub mod rules;
 pub mod scan;

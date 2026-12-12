@@ -14,6 +14,10 @@ pub struct AgentConfig {
     /// Scan new and changed files for malware.
     pub scan: bool,
     pub threshold: f64,
+    /// Move malicious files to the quarantine vault.
+    pub quarantine: bool,
+    /// Quarantine folder. Empty: `$WAREGONE_HOME/quarantine` (the desktop app default).
+    pub vault: Option<PathBuf>,
 }
 
 impl Default for AgentConfig {
@@ -24,6 +28,8 @@ impl Default for AgentConfig {
             canaries: true,
             scan: true,
             threshold: 100.0,
+            quarantine: false,
+            vault: None,
         }
     }
 }
@@ -50,6 +56,17 @@ impl AgentConfig {
             path,
             serde_json::to_string_pretty(self).map_err(std::io::Error::other)? + "\n",
         )
+    }
+
+    /// The quarantine vault to use, or None if quarantine is off.
+    pub fn quarantine_vault(&self) -> Option<PathBuf> {
+        if !self.quarantine {
+            return None;
+        }
+        Some(match &self.vault {
+            Some(v) if !v.as_os_str().is_empty() => v.clone(),
+            _ => wg_core::home::waregone_home().join("quarantine"),
+        })
     }
 
     /// The folders to watch: the configured ones, or the document folders that exist,

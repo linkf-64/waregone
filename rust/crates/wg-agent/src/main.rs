@@ -2,7 +2,7 @@
 //!
 //!   wg-agent run                   run the guard in the foreground (systemd uses this)
 //!   wg-agent status | alerts | stop
-//!   wg-agent config [--path DIR]... [--response MODE]
+//!   wg-agent config [--path DIR]... [--response MODE] [--quarantine|--no-quarantine]
 //!   wg-agent service print | install | uninstall
 
 use clap::{Args, Parser, Subcommand};
@@ -68,6 +68,15 @@ struct Overrides {
     no_scan: bool,
     #[arg(long)]
     threshold: Option<f64>,
+    /// Move malicious files to the quarantine vault
+    #[arg(long, conflicts_with = "no_quarantine")]
+    quarantine: bool,
+    /// Only alert on malicious files (do not quarantine them)
+    #[arg(long)]
+    no_quarantine: bool,
+    /// Quarantine folder (default $WAREGONE_HOME/quarantine)
+    #[arg(long, value_name = "DIR")]
+    vault: Option<PathBuf>,
     /// run: do not print events (they still go to events.log)
     #[arg(long)]
     quiet: bool,
@@ -94,6 +103,15 @@ impl Overrides {
         if let Some(t) = self.threshold {
             c.threshold = t;
         }
+        if self.quarantine {
+            c.quarantine = true;
+        }
+        if self.no_quarantine {
+            c.quarantine = false;
+        }
+        if let Some(v) = &self.vault {
+            c.vault = Some(std::path::absolute(v).unwrap_or_else(|_| v.clone()));
+        }
         c
     }
 
@@ -103,6 +121,9 @@ impl Overrides {
             || self.no_canaries
             || self.no_scan
             || self.threshold.is_some()
+            || self.quarantine
+            || self.no_quarantine
+            || self.vault.is_some()
     }
 }
 

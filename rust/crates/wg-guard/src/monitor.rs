@@ -34,7 +34,7 @@ pub struct GuardEvent {
     pub time: f64,
     pub pid: Option<u32>,
     pub process: Option<String>,
-    /// "alerted" | "process_suspended" | "process_killed"
+    /// "alerted" | "quarantined" | "process_suspended" | "process_killed"
     pub action: &'static str,
 }
 
@@ -71,6 +71,8 @@ pub struct GuardConfig {
     pub manifest: Option<PathBuf>,
     /// Use polling instead of the native watcher (for tests and network folders).
     pub poll: Option<Duration>,
+    /// Move malicious files to this quarantine vault (None: alert only).
+    pub quarantine: Option<PathBuf>,
 }
 
 impl Default for GuardConfig {
@@ -84,6 +86,7 @@ impl Default for GuardConfig {
             max_scan_size: 50 << 20,
             manifest: None,
             poll: None,
+            quarantine: None,
         }
     }
 }
@@ -157,10 +160,16 @@ impl Guard {
         let worker = Worker {
             cfg: cfg.clone(),
             roots: root_strings.clone(),
-            ignore: vec![
-                crate::canary::key(&home::waregone_home()),
-                crate::canary::key(&home::default_vault()),
-            ],
+            ignore: {
+                let mut v = vec![
+                    crate::canary::key(&home::waregone_home()),
+                    crate::canary::key(&home::default_vault()),
+                ];
+                if let Some(q) = &cfg.quarantine {
+                    v.push(crate::canary::key(q));
+                }
+                v
+            },
             scanner,
             on_event,
             detector: Detector::new(cfg.detector.clone()),
@@ -481,12 +490,26 @@ impl Worker {
         if f.verdict != Verdict::Malicious {
             return;
         }
-        let detail = format!(
+        let mut detail = format!(
             "Malicious file (score {}): {}",
             f.score,
             f.reasons.join("; ")
         );
-        self.emit(GuardEvent::new("malware", path, detail));
+        let mut action = Action::Alerted;
+        if let Some(vault) = &self.cfg.quarantine {
+            match wg_core::quarantine::Quarantine::open(vault)
+                .and_then(|q| q.add(Path::new(path), &f.reasons, &f.sha256))
+            {
+                Ok(id) => {
+                    action = Action::Quarantined;
+                    detail.push_str(&format!(" -> quarantined as {id}"));
+                }
+                Err(e) => detail.push_str(&format!(" (could not quarantine: {e})")),
+            }
+        }
+        let mut ev = GuardEvent::new("malware", path, detail);
+        ev.action = action.as_str();
+        self.emit(ev);
     }
 
     fn evaluate(&mut self) {

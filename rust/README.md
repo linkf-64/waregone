@@ -36,6 +36,9 @@ The Python parity test runs when the binary exists:
 | `wg scan PATH... --jsonl` | One JSON line for each file as soon as it is scanned (also clean files), then `{"type":"done",...}`. The desktop app uses this |
 | `wg guard DIR...` | Watch folders: mass encryption, canary files, malware drops. Events also go to `$WAREGONE_HOME/events.log` |
 | `wg guard DIR --response suspend` | Also suspend the attacking process (`kill`: suspend, then kill) |
+| `wg guard DIR --quarantine [--vault DIR]` | Move malicious files that appear in the folder to the quarantine vault |
+| `wg scan PATH --quarantine [--vault DIR]` | Move malicious files to the vault after the scan (as `waregone scan --quarantine`) |
+| `wg quarantine list` / `restore ID [--dest PATH]` / `delete ID` | The vault (default `~/.waregone/quarantine`, `--vault DIR`) |
 
 Exit codes: 0 no threats, 1 threats found, 2 error. These are the same as the Python version.
 
@@ -68,10 +71,18 @@ touched was the canary `!000_waregone_canary.docx`.
 
 Guard differences from Python:
 
-- No quarantine of malicious files yet (alert only).
 - Open-file attribution is Linux only (`/proc`). On Windows only the weak "top writer"
   guess is available, so the guard does not act on a process there yet.
 - `--response suspend` is not available on Windows yet (`kill` works).
+
+## Quarantine
+
+`wg-core/src/quarantine.rs` uses the same vault format as `waregone/quarantine.py`:
+`<id>.bin` (content XOR 0xA5) and `<id>.json` (`id`, `original_path`, `sha256`, `reasons`,
+`quarantined_at`). The desktop app, `waregone quarantine` and `wg quarantine` can list,
+restore and delete the items of the other. Differences: Rust copies in blocks (not the
+whole file in memory), makes new vault files with mode 0600, and removes the vault copy
+again if the original file cannot be removed. A restore never overwrites a file.
 
 ## `wg-agent`
 
@@ -95,7 +106,10 @@ systemctl --user enable --now wg-agent.service
 ```
 
 Settings in `agent.json`: `paths` (default: Documents, Desktop, Pictures, Music, Videos,
-Downloads), `response` (`alert`, `suspend`, `kill`), `canaries`, `scan`, `threshold`.
+Downloads), `response` (`alert`, `suspend`, `kill`), `canaries`, `scan`, `threshold`,
+`quarantine` (move malicious files to the vault) and `vault` (default
+`$WAREGONE_HOME/quarantine`, the desktop app default). The app page "Background agent" has
+a check box for `quarantine`; it applies at the next agent start.
 
 Socket: `$WG_AGENT_SOCKET`, else `$XDG_RUNTIME_DIR/waregone/agent.sock`. The folder is
 0700, the socket 0600, and the agent accepts only connections from the same user

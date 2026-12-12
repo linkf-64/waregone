@@ -79,6 +79,11 @@ pub fn run(opts: RunOptions) -> Result<(), String> {
             threshold: cfg.threshold,
             ..Default::default()
         },
+        quarantine: if cfg.scan {
+            cfg.quarantine_vault()
+        } else {
+            None
+        },
         ..GuardConfig::default()
     };
     let mut guard = Guard::start(gcfg, scanner, on_event).map_err(|e| e.to_string())?;
@@ -126,6 +131,7 @@ pub fn run(opts: RunOptions) -> Result<(), String> {
                     "response": cfg2.response,
                     "canaries": canary_count,
                     "scan": cfg2.scan,
+                    "quarantine": if cfg2.scan { cfg2.quarantine_vault() } else { None },
                     "threshold": cfg2.threshold,
                     "events_total": total,
                     "alerts_total": alerts,

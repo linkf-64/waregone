@@ -176,3 +176,72 @@ def test_real_agent_end_to_end(tmp_path):
     finally:
         if proc.poll() is None:
             proc.kill()
+
+
+def test_gui_quarantine_checkbox_saves_agent_config(fake, tmp_path, monkeypatch):
+    pytest.importorskip("PySide6")
+    monkeypatch.setenv("QT_QPA_PLATFORM", "offscreen")
+    monkeypatch.setenv("WAREGONE_HOME", str(tmp_path / "home"))
+    from PySide6.QtWidgets import QApplication
+
+    from waregone.gui.pages.agent import AgentPage
+    from waregone.gui.settings import Settings
+    app = QApplication.instance() or QApplication([])  # noqa: F841
+    st = Settings(tmp_path / "gui.json")
+    st.set("vault", str(tmp_path / "myvault"))
+    ac.save_config(response="suspend")
+    page = AgentPage(st, poll=False)
+    assert not page.quarantine_cb.isChecked()
+    page.quarantine_cb.setChecked(True)
+    cfg = ac.load_config()
+    assert cfg == {"response": "suspend", "quarantine": True, "vault": str(tmp_path / "myvault")}
+    assert "Stop and start" in page.note.text()          # the fake agent is running
+    page.quarantine_cb.setChecked(False)
+    assert ac.load_config()["quarantine"] is False
+    page.shutdown()
+
+
+@pytest.mark.skipif(AGENT is None, reason="wg-agent not built")
+def test_real_agent_quarantines_malware(tmp_path, monkeypatch):
+    from waregone.quarantine import Quarantine
+    from waregone.scanner import EICAR
+    home = tmp_path / "home"
+    monkeypatch.setenv("WAREGONE_HOME", str(home))
+    vault = tmp_path / "vault"
+    ac.save_config(quarantine=True, vault=str(vault))
+    env = dict(os.environ, WAREGONE_HOME=str(home), WG_AGENT_SOCKET=str(tmp_path / "s" / "a.sock"))
+    docs = tmp_path / "docs"
+    docs.mkdir()
+    proc = subprocess.Popen([str(AGENT), "run", "--quiet", "--no-canaries", "--path", str(docs)], env=env,
+                            stdout=subprocess.DEVNULL, stderr=subprocess.PIPE)
+    path = Path(env["WG_AGENT_SOCKET"])
+    try:
+        for _ in range(200):
+            try:
+                st = ac.request({"cmd": "status"}, path)
+                break
+            except ac.AgentError:
+                time.sleep(0.05)
+        else:
+            pytest.fail("agent did not start")
+        assert st["quarantine"] == str(vault)
+        time.sleep(0.3)
+        (docs / "invoice.com").write_bytes(EICAR)
+        events = []
+        for _ in range(100):
+            events = [e for e in ac.request({"cmd": "alerts", "after": 0}, path)["events"]
+                      if e["kind"] == "malware"]
+            if events:
+                break
+            time.sleep(0.1)
+        assert events and events[0]["action"] == "quarantined", events
+        assert not (docs / "invoice.com").exists()
+        items = list(Quarantine(vault).list())          # the Python vault code reads it
+        assert len(items) == 1 and items[0]["original_path"].endswith("invoice.com")
+        restored = Quarantine(vault).restore(items[0]["id"], tmp_path / "back.com")
+        assert restored.read_bytes() == EICAR
+        ac.request({"cmd": "stop"}, path)
+        assert proc.wait(10) == 0
+    finally:
+        if proc.poll() is None:
+            proc.kill()

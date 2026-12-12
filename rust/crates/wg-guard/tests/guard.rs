@@ -167,10 +167,12 @@ fn canaries_are_removed_on_stop_and_edits_do_not_alert() {
     assert!(canaries.iter().all(|p| !p.exists()), "canaries removed");
 }
 
-#[test]
-fn malware_drop_is_scanned() {
+/// Drop the EICAR test file into a watched sandbox; return the malware event.
+fn drop_eicar(
+    quarantine: Option<std::path::PathBuf>,
+) -> (GuardEvent, tempfile::TempDir, std::path::PathBuf) {
     let home = tempfile::tempdir().unwrap();
-    let (_base, sb) = prepare(1);
+    let (base, sb) = prepare(1);
     let (tx, rx) = mpsc::channel();
     let tx = std::sync::Mutex::new(tx);
     let scanner = wg_core::Scanner::load(&wg_core::Options {
@@ -184,6 +186,7 @@ fn malware_drop_is_scanned() {
         canaries: false,
         manifest: Some(home.path().join("c.json")),
         debounce: Duration::from_millis(100),
+        quarantine,
         ..GuardConfig::default()
     };
     let mut g = Guard::start(
@@ -201,12 +204,35 @@ fn malware_drop_is_scanned() {
     let got = collect(&rx, 10, |ev| ev.iter().any(|e| e.kind == "malware"));
     g.stop();
     let m = got
-        .iter()
+        .into_iter()
         .find(|e| e.kind == "malware")
-        .unwrap_or_else(|| panic!("{got:#?}"));
+        .expect("a malware event");
+    (m, base, sb)
+}
+
+#[test]
+fn malware_drop_is_scanned() {
+    let (m, _base, sb) = drop_eicar(None);
     assert!(
         m.detail.contains("Known-bad hash: EICAR-Test-File"),
         "{}",
         m.detail
     );
+    assert_eq!(m.action, "alerted");
+    assert!(sb.join("download.com").exists());
+}
+
+#[test]
+fn malware_drop_is_quarantined() {
+    let vault_dir = tempfile::tempdir().unwrap();
+    let vault = vault_dir.path().join("vault");
+    let (m, _base, sb) = drop_eicar(Some(vault.clone()));
+    assert_eq!(m.action, "quarantined", "{}", m.detail);
+    assert!(m.detail.contains("-> quarantined as "), "{}", m.detail);
+    assert!(!sb.join("download.com").exists());
+    let q = wg_core::quarantine::Quarantine::open(&vault).unwrap();
+    let items = q.list().unwrap();
+    assert_eq!(items.len(), 1);
+    assert!(items[0].original_path.ends_with("download.com"));
+    assert!(m.detail.ends_with(&items[0].id));
 }

@@ -26,6 +26,29 @@ def _home() -> Path:
     return Path(env) if env else Path.home() / ".waregone"
 
 
+def config_path() -> Path:
+    """The agent settings file (`wg-agent config` writes the same file)."""
+    return _home() / "agent.json"
+
+
+def load_config() -> dict:
+    """The agent settings. Missing keys use the agent defaults; a broken file gives {}."""
+    try:
+        data = json.loads(config_path().read_text())
+    except (OSError, ValueError):
+        return {}
+    return data if isinstance(data, dict) else {}
+
+
+def save_config(**updates) -> None:
+    """Change some agent settings. The agent reads them when it starts."""
+    data = load_config()
+    data.update(updates)
+    path = config_path()
+    path.parent.mkdir(parents=True, exist_ok=True)
+    path.write_text(json.dumps(data, indent=2) + "\n")
+
+
 def socket_path() -> Path:
     if os.environ.get("WG_AGENT_SOCKET"):
         return Path(os.environ["WG_AGENT_SOCKET"])

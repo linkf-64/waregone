@@ -52,6 +52,7 @@ const PROTECTED_PREFIXES: &[&str] = &["systemd", "kwin", "xorg", "kworker", "kso
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Action {
     Alerted,
+    Quarantined,
     ProcessSuspended,
     ProcessKilled,
 }
@@ -60,6 +61,7 @@ impl Action {
     pub fn as_str(self) -> &'static str {
         match self {
             Action::Alerted => "alerted",
+            Action::Quarantined => "quarantined",
             Action::ProcessSuspended => "process_suspended",
             Action::ProcessKilled => "process_killed",
         }

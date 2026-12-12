@@ -6,11 +6,13 @@
 //!   wg scan PATH... --jsonl  one JSON line for each file as soon as it is scanned
 //!                            (used by the desktop app)
 //!   wg guard DIR...          ransomware guard: mass encryption, canaries, malware drops
+//!   wg quarantine list|restore|delete [ID]   the quarantine vault (same format as Python)
 
 use clap::{Args, Parser, Subcommand};
 use std::io::{self, IsTerminal, Write};
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 use std::process::ExitCode;
+use wg_core::quarantine::Quarantine;
 use wg_core::{home, sha256_file, Finding, Options, Scanner, Verdict};
 
 #[derive(Parser)]
@@ -31,6 +33,22 @@ enum Cmd {
     Scan(ScanArgs),
     /// Watch folders for ransomware (mass encryption, canary files) and malware drops
     Guard(GuardArgs),
+    /// List, restore or delete quarantined files
+    Quarantine(QuarantineArgs),
+}
+
+#[derive(Args)]
+struct QuarantineArgs {
+    #[arg(value_parser = ["list", "restore", "delete"])]
+    action: String,
+    /// Item ID (see `wg quarantine list`)
+    id: Option<String>,
+    /// Restore to this path instead of the original path
+    #[arg(long, value_name = "PATH")]
+    dest: Option<PathBuf>,
+    /// Quarantine folder (default ~/.waregone/quarantine)
+    #[arg(long, value_name = "DIR")]
+    vault: Option<PathBuf>,
 }
 
 #[derive(Args)]
@@ -53,6 +71,12 @@ struct GuardArgs {
     /// Print one JSON object for each event
     #[arg(long)]
     json: bool,
+    /// Move malicious files to the quarantine vault
+    #[arg(long)]
+    quarantine: bool,
+    /// Quarantine folder (default ~/.waregone/quarantine)
+    #[arg(long, value_name = "DIR")]
+    vault: Option<PathBuf>,
 }
 
 #[derive(Args)]
@@ -95,6 +119,12 @@ struct ScanArgs {
     /// Do not enter this folder (can be given more than once)
     #[arg(long, value_name = "DIR")]
     exclude: Vec<PathBuf>,
+    /// Move malicious files to the quarantine vault
+    #[arg(long, conflicts_with = "jsonl")]
+    quarantine: bool,
+    /// Quarantine folder (default ~/.waregone/quarantine)
+    #[arg(long, value_name = "DIR")]
+    vault: Option<PathBuf>,
 }
 
 fn main() -> ExitCode {
@@ -103,6 +133,7 @@ fn main() -> ExitCode {
         Cmd::Hash { files } => cmd_hash(&files),
         Cmd::Scan(a) => cmd_scan(a),
         Cmd::Guard(a) => cmd_guard(a),
+        Cmd::Quarantine(a) => cmd_quarantine(a),
     };
     ExitCode::from(code)
 }
@@ -152,7 +183,12 @@ fn cmd_scan(a: ScanArgs) -> u8 {
         eprintln!("note: no YARA rules loaded; only the built-in EICAR check is used");
     }
     // Never scan our own signatures or the quarantine (same as the Python version).
-    let mut exclude = vec![home::user_signature_dir(), home::default_vault()];
+    let vault = a.vault.clone().unwrap_or_else(home::default_vault);
+    let mut exclude = vec![
+        home::user_signature_dir(),
+        home::default_vault(),
+        vault.clone(),
+    ];
     exclude.extend(a.exclude.iter().cloned());
     if a.jsonl {
         return scan_jsonl(&scanner, &a.paths, &exclude, a.jobs);
@@ -176,8 +212,41 @@ fn cmd_scan(a: ScanArgs) -> u8 {
         .iter()
         .filter(|f| a.all || f.verdict != Verdict::Clean)
         .collect();
+    // Quarantine malicious files (as `waregone scan --quarantine`).
+    let mut notes: Vec<Option<Result<String, String>>> = vec![None; shown.len()];
+    if a.quarantine {
+        match Quarantine::open(&vault) {
+            Ok(q) => {
+                for (i, f) in shown.iter().enumerate() {
+                    if f.verdict == Verdict::Malicious {
+                        notes[i] = Some(
+                            q.add(Path::new(&f.path), &f.reasons, &f.sha256)
+                                .map_err(|e| e.to_string()),
+                        );
+                    }
+                }
+            }
+            Err(e) => {
+                eprintln!("error: cannot open the vault {}: {e}", vault.display());
+                return 2;
+            }
+        }
+    }
     if a.json {
-        match serde_json::to_string_pretty(&shown) {
+        let items: Vec<serde_json::Value> = shown
+            .iter()
+            .zip(&notes)
+            .map(|(f, n)| {
+                let mut v = serde_json::to_value(f).unwrap_or_default();
+                match n {
+                    Some(Ok(id)) => v["quarantine_id"] = id.clone().into(),
+                    Some(Err(e)) => v["quarantine_error"] = e.clone().into(),
+                    None => {}
+                }
+                v
+            })
+            .collect();
+        match serde_json::to_string_pretty(&items) {
             Ok(s) => println!("{s}"),
             Err(e) => {
                 eprintln!("error: {e}");
@@ -185,12 +254,55 @@ fn cmd_scan(a: ScanArgs) -> u8 {
             }
         }
     } else {
-        print_text(&shown, flagged);
+        print_text(&shown, &notes, flagged);
     }
     if flagged > 0 {
         1
     } else {
         0
+    }
+}
+
+fn cmd_quarantine(a: QuarantineArgs) -> u8 {
+    let vault = a.vault.unwrap_or_else(home::default_vault);
+    let q = match Quarantine::open(&vault) {
+        Ok(q) => q,
+        Err(e) => {
+            eprintln!("error: cannot open the vault {}: {e}", vault.display());
+            return 2;
+        }
+    };
+    let id = a.id.unwrap_or_default();
+    if a.action != "list" {
+        if id.is_empty() {
+            eprintln!(
+                "error: 'quarantine {}' needs an ID (see 'quarantine list')",
+                a.action
+            );
+            return 2;
+        }
+        if !q.exists(&id) {
+            eprintln!("error: no quarantined item with ID {id}");
+            return 2;
+        }
+    }
+    let r = match a.action.as_str() {
+        "list" => q.list().map(|items| {
+            for m in items {
+                println!("{}  {}  {}", m.id, m.quarantined_at, m.original_path);
+            }
+        }),
+        "restore" => q
+            .restore(&id, a.dest.as_deref())
+            .map(|p| println!("Restored to {}", p.display())),
+        _ => q.delete(&id).map(|_| println!("Deleted {id}")),
+    };
+    match r {
+        Ok(()) => 0,
+        Err(e) => {
+            eprintln!("error: {e}");
+            2
+        }
     }
 }
 
@@ -265,10 +377,10 @@ fn scan_jsonl(scanner: &Scanner, paths: &[PathBuf], exclude: &[PathBuf], jobs: u
     }
 }
 
-fn print_text(shown: &[&Finding], flagged: usize) {
+fn print_text(shown: &[&Finding], notes: &[Option<Result<String, String>>], flagged: usize) {
     let color = io::stdout().is_terminal();
     let mut out = io::stdout().lock();
-    for f in shown {
+    for (f, n) in shown.iter().zip(notes) {
         let (c, reset) = if color {
             (color_of(f.verdict), "\x1b[0m")
         } else {
@@ -278,6 +390,15 @@ fn print_text(shown: &[&Finding], flagged: usize) {
         let _ = writeln!(out, "{c}{tag}{reset} {:3}  {}", f.score, f.path);
         for r in &f.reasons {
             let _ = writeln!(out, "               - {r}");
+        }
+        match n {
+            Some(Ok(id)) => {
+                let _ = writeln!(out, "               -> quarantined as {id}");
+            }
+            Some(Err(e)) => {
+                let _ = writeln!(out, "               -> could not quarantine: {e}");
+            }
+            None => {}
         }
     }
     if flagged == 0 {
@@ -362,8 +483,14 @@ fn cmd_guard(a: GuardArgs) -> u8 {
             threshold: a.threshold,
             ..Default::default()
         },
+        quarantine: a
+            .quarantine
+            .then(|| a.vault.clone().unwrap_or_else(home::default_vault)),
         ..GuardConfig::default()
     };
+    if a.quarantine && a.no_scan {
+        eprintln!("note: --quarantine has no effect with --no-scan");
+    }
     let (tx, rx) = mpsc::channel();
     if let Err(e) = ctrlc::set_handler(move || {
         let _ = tx.send(());

@@ -5,7 +5,8 @@ import time
 from typing import Any
 
 from PySide6.QtCore import QTimer, Signal
-from PySide6.QtWidgets import QHBoxLayout, QLabel, QPushButton, QTableWidgetItem, QVBoxLayout
+from PySide6.QtWidgets import (QCheckBox, QHBoxLayout, QLabel, QPushButton, QTableWidgetItem,
+                               QVBoxLayout)
 
 from waregone import agent_client as ac
 
@@ -48,14 +49,21 @@ class AgentPage(Page):
             row.addWidget(b)
         row.addStretch(1)
         lay.addLayout(row)
+        self.quarantine_cb = QCheckBox("Quarantine malicious files (move them to the vault)")
+        self.quarantine_cb.setChecked(bool(ac.load_config().get("quarantine")))
+        self.quarantine_cb.setToolTip(f"Vault: {settings.vault}")
+        self.note = muted("")
+        lay.addWidget(self.quarantine_cb)
+        lay.addWidget(self.note)
         self.table = make_table(COLS, stretch_col=6)
         lay.addWidget(self.table, 1)
         self.start_btn.clicked.connect(self.start_agent)
         self.stop_btn.clicked.connect(self.stop_agent)
         self.install_btn.clicked.connect(self.install_service)
+        self.quarantine_cb.toggled.connect(self.set_quarantine)
         if not ac.supported():
             self.state.setText("The background agent runs on Linux only for now.")
-            for b in (self.start_btn, self.stop_btn, self.install_btn):
+            for b in (self.start_btn, self.stop_btn, self.install_btn, self.quarantine_cb):
                 b.setEnabled(False)
             return
         self.timer = QTimer(self)
@@ -76,6 +84,7 @@ class AgentPage(Page):
             self.state.setText(
                 f"The agent is running (version {st.get('version')}, PID {st.get('pid')}). "
                 f"Watching: {paths}. Response: {st.get('response')}. Canaries: {st.get('canaries')}. "
+                f"Quarantine: {'on' if st.get('quarantine') else 'off'}. "
                 f"Alerts: {st.get('alerts_total')}.")
             try:
                 events, last = ac.alerts(after=self.last_seq)
@@ -111,6 +120,12 @@ class AgentPage(Page):
             self.table.removeRow(self.table.rowCount() - 1)
 
     # ----- actions -----
+    def set_quarantine(self, on: bool) -> None:
+        """Save the setting (with the vault of this app). It applies at the next agent start."""
+        ac.save_config(quarantine=bool(on), vault=str(self.settings.vault))
+        running = self.status is not None
+        self.note.setText("Saved. Stop and start the agent to use the new setting." if running else "Saved.")
+
     def start_agent(self) -> None:
         try:
             ac.start()
