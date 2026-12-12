@@ -384,7 +384,7 @@ impl Worker<'_> {
                     continue;
                 }
                 if w >= 1.0 {
-                    f.add(pts, p.why.to_string());
+                    f.add(pts, p.why.clone());
                 } else {
                     weak += pts;
                     f.reasons

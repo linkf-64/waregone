@@ -88,7 +88,7 @@ def test_classify_kinds():
 
 def test_repo_scan_has_no_false_positives(home):
     root = Path(__file__).resolve().parent.parent
-    flagged = [f.path for f in sc().scan(root, exclude=(root / ".venv", root / "build"))
+    flagged = [f.path for f in sc().scan(root, exclude=(root / ".venv", root / "build", root / "rust" / "target"))
                if f.verdict in ("malicious", "suspicious")]
     assert flagged == []
 
@@ -185,3 +185,14 @@ def test_finding_has_new_fields_with_defaults():
     f = scanner.Finding(path="p", sha256="s")
     d = f.to_dict()
     assert d["engine_hits"] == {} and d["details"] == {}
+
+
+def test_rust_binaries_do_not_flag_themselves(home):
+    """The Rust binaries embed the rules encoded, so scanners do not flag them."""
+    root = Path(__file__).resolve().parent.parent
+    bins = [root / "rust" / "target" / "release" / n for n in ("wg", "wg-agent")]
+    bins = [b for b in bins if b.exists()]
+    if not bins:
+        pytest.skip("Rust release binaries not built")
+    for b in bins:
+        assert sc().scan_file(b).verdict not in ("malicious", "suspicious"), b

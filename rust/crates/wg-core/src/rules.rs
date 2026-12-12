@@ -9,9 +9,6 @@ use std::fs;
 use std::path::Path;
 use std::time::Duration;
 
-/// The rule file that ships with Waregone.
-pub const BUNDLED_RULES: &str = include_str!("../../../../waregone/signatures/rules/basic.yar");
-
 /// External variables that rules can use. All are strings.
 pub const EXTERNALS: [&str; 5] = ["filename", "filepath", "extension", "filetype", "owner"];
 
@@ -56,7 +53,7 @@ pub fn sources_in(dir: &Path, prefix: &str) -> Vec<Source> {
 pub fn bundled_sources() -> Vec<Source> {
     vec![Source {
         namespace: "b_basic".into(),
-        code: BUNDLED_RULES.into(),
+        code: crate::embedded::basic_yar(),
         origin: "basic.yar (bundled)".into(),
     }]
 }

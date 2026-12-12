@@ -1,0 +1,18 @@
+# table	points	reason	regex  (same as SCRIPT_PATTERNS / SHELL_PATTERNS in Python)
+script	30	PowerShell encoded command	(?i-u)powershell[^\n]{0,80}-e(nc(odedcommand)?)?\s
+script	10	Base64 decoding in script	(?i-u)FromBase64String
+script	20	Dynamic code execution (IEX)	(?i-u)Invoke-Expression|\bIEX\b
+script	50	Deletes shadow copies (ransomware behaviour)	(?i-u)vssadmin(\.exe)?\s+delete\s+shadows
+script	40	Deletes backup catalog	(?i-u)wbadmin\s+delete\s+catalog
+script	40	Disables Windows recovery	(?i-u)bcdedit[^\n]{0,40}recoveryenabled\s+no
+script	15	Office macro auto-run	(?i-u)AutoOpen|Document_Open|Workbook_Open
+shell	35	Download piped to shell (curl|sh dropper)	(?i-u)(curl|wget)\b[^\n|;]{0,200}\|\s*(sudo\s+)?(ba|z|da)?sh\b
+shell	25	Makes a file in /tmp executable	(?-u)chmod\s+(\+x|[0-7]?[0-7]*7[0-7]*)\s+[^\n]{0,40}/(tmp|dev/shm|var/tmp)/
+shell	25	Wipes shell history	(?-u)history\s+-c|unset\s+HISTFILE|HISTFILE=/dev/null|rm\s+(-\w+\s+)*\S*\.bash_history
+shell	30	Writes to ssh authorized_keys	(?-u)>>?\s*\S*authorized_keys
+shell	40	Reverse shell via /dev/tcp	(?-u)/dev/tcp/
+shell	40	Reverse shell command	(?-u)bash\s+-i\s*>&|\bnc(at)?\b[^\n]{0,40}\s-e\s*/bin/(ba)?sh
+shell	40	Cryptominer pool URL (stratum)	(?-u)stratum\+(tcp|ssl)://
+shell	40	Writes /etc/ld.so.preload (rootkit)	(?-u)/etc/ld\.so\.preload
+shell	20	Installs a cron job	(?-u)(crontab\s+-|>>?\s*/etc/cron|/var/spool/cron)
+shell	15	Installs a systemd service	(?-u)systemctl\s+enable|>\s*/etc/systemd/system/
