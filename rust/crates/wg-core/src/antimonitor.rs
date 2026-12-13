@@ -41,7 +41,9 @@ fn wide_rx(words: &[String]) -> BytesRegex {
 }
 
 /// API name tables of the PE checks (`antimonitor._*_APIS`).
-const API_TABLES: [&str; 6] = ["winenum", "winfind", "winwalk", "wintext", "winfg", "windebug"];
+const API_TABLES: [&str; 6] = [
+    "winenum", "winfind", "winwalk", "wintext", "winfg", "windebug",
+];
 
 static TABLES: LazyLock<Tables> = LazyLock::new(|| {
     let win = names("winmon");
@@ -147,7 +149,10 @@ fn window_hits(head: &[u8], names: &[String]) -> Vec<(i64, String)> {
     if (find || walk) && titles.len() >= 2 {
         hits.push((
             if titles.len() >= 3 { 20 } else { 15 },
-            format!("Looks for process-monitor window titles: {}", titles.join(", ")),
+            format!(
+                "Looks for process-monitor window titles: {}",
+                titles.join(", ")
+            ),
         ));
     }
     if walk && text && !titles.is_empty() {

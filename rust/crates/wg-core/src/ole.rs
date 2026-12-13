@@ -55,7 +55,10 @@ pub fn may_have_macros(data: &[u8]) -> bool {
         return true;
     }
     if find(data, b"PK\x05\x06")
-        || find(data, b"http://schemas.microsoft.com/office/word/2003/wordml")
+        || find(
+            data,
+            b"http://schemas.microsoft.com/office/word/2003/wordml",
+        )
         || find(data, b"http://schemas.microsoft.com/office/2006/xmlPackage")
     {
         return true;

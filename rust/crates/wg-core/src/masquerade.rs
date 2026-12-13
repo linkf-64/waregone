@@ -57,7 +57,10 @@ const POPULAR_APPS: [(&str, &[&str]); 17] = [
         ],
     ),
     ("firefox.exe", &["/mozilla firefox/", "/firefox/"]),
-    ("onedrive.exe", &["/microsoft/onedrive/", "/microsoft onedrive/"]),
+    (
+        "onedrive.exe",
+        &["/microsoft/onedrive/", "/microsoft onedrive/"],
+    ),
     ("teams.exe", &["/microsoft/teams/", "/windowsapps/"]),
     ("ms-teams.exe", &["/windowsapps/"]),
     ("outlook.exe", &["/microsoft office/", "/windowsapps/"]),
@@ -208,9 +211,7 @@ fn dl1(a: &str, b: &str) -> bool {
 /// `names.imitates`: the protected program name that `name` imitates.
 pub fn imitates(name: &str) -> Option<&'static str> {
     let n = name.to_lowercase();
-    if TYPO_EXCEPTIONS.contains(&n.as_str())
-        || system_dirs(&n).is_some()
-        || app_dirs(&n).is_some()
+    if TYPO_EXCEPTIONS.contains(&n.as_str()) || system_dirs(&n).is_some() || app_dirs(&n).is_some()
     {
         return None;
     }
@@ -279,9 +280,7 @@ pub fn pe_hits(
         .copied()
         .unwrap_or("")
         .to_lowercase();
-    let orig = orig_low
-        .strip_suffix(".mui")
-        .unwrap_or(&orig_low);
+    let orig = orig_low.strip_suffix(".mui").unwrap_or(&orig_low);
     let orig = crate::heuristics::py_strip(orig).to_string();
     let stem = |s: &str| s.rsplit_once('.').map_or(s, |(a, _)| a).to_string();
     if !orig.is_empty() && !company.is_empty() && BIG_VENDORS.iter().any(|v| company.contains(v)) {
@@ -327,9 +326,18 @@ mod tests {
 
     #[test]
     fn windows_folders() {
-        assert!(windows_dir_ok("C:\\Windows\\System32\\svchost.exe", &["system32"]));
-        assert!(windows_dir_ok("/mnt/c/Windows/WinSxS/x/svchost.exe", &["system32"]));
-        assert!(windows_dir_ok("\\SystemRoot\\System32\\smss.exe", &["system32"]));
+        assert!(windows_dir_ok(
+            "C:\\Windows\\System32\\svchost.exe",
+            &["system32"]
+        ));
+        assert!(windows_dir_ok(
+            "/mnt/c/Windows/WinSxS/x/svchost.exe",
+            &["system32"]
+        ));
+        assert!(windows_dir_ok(
+            "\\SystemRoot\\System32\\smss.exe",
+            &["system32"]
+        ));
         assert!(!windows_dir_ok("C:\\Users\\a\\svchost.exe", &["system32"]));
         assert!(windows_dir_ok("C:\\Windows\\explorer.exe", &[""]));
     }
@@ -337,7 +345,10 @@ mod tests {
     #[test]
     fn version_info_claims() {
         let mut vi = BTreeMap::new();
-        vi.insert("CompanyName".to_string(), "Microsoft Corporation".to_string());
+        vi.insert(
+            "CompanyName".to_string(),
+            "Microsoft Corporation".to_string(),
+        );
         vi.insert("OriginalFilename".to_string(), "notepad.exe".to_string());
         let h = pe_hits("x.zip!evil.exe", "evil.exe", &vi, false);
         assert_eq!(h[0].0, 40);

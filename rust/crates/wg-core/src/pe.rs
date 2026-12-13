@@ -45,9 +45,9 @@ const SUSPICIOUS_IMPORTS: [&str; 12] = [
 /// `pescan.STANDARD_SECTIONS`.
 const STANDARD_SECTIONS: [&str; 34] = [
     ".text", ".data", ".rdata", ".bss", ".idata", ".edata", ".rsrc", ".reloc", ".tls", ".pdata",
-    ".xdata", ".crt", ".didat", ".gfids", ".00cfg", ".debug", ".sdata", ".itext", ".code",
-    ".init", ".fini", ".orpc", ".retplne", ".voltbl", ".rodata", ".ndata", "code", "data",
-    "bss", ".detourc", ".detourd", ".text0", ".textbss", ".sxdata",
+    ".xdata", ".crt", ".didat", ".gfids", ".00cfg", ".debug", ".sdata", ".itext", ".code", ".init",
+    ".fini", ".orpc", ".retplne", ".voltbl", ".rodata", ".ndata", "code", "data", "bss",
+    ".detourc", ".detourd", ".text0", ".textbss", ".sxdata",
 ];
 
 const SCN_MEM_EXECUTE: u32 = 0x2000_0000;
@@ -142,9 +142,8 @@ fn valid_function_name(s: &[u8]) -> bool {
 
 /// `pefile.is_valid_dos_filename`.
 fn valid_dos_filename(s: &[u8]) -> bool {
-    s.iter().all(|c| {
-        c.is_ascii_alphanumeric() || b"!#$%&'()-@^_`{}~+,.;=[]:\\/".contains(c)
-    })
+    s.iter()
+        .all(|c| c.is_ascii_alphanumeric() || b"!#$%&'()-@^_`{}~+,.;=[]:\\/".contains(c))
 }
 
 /// `pescan._is_pe`.
@@ -381,8 +380,16 @@ impl<'a> Pe<'a> {
     // ---------------------------------------------------------------- imports
 
     /// `PE.get_import_table`. `None` is Python `None`; an empty table is `[]`.
-    fn import_table(&mut self, rva0: I, max_length: Option<I>) -> Result<Option<Vec<u64>>, NotInRust> {
-        let (flag, size): (u64, I) = if self.plus { (1 << 63, 8) } else { (0x8000_0000, 4) };
+    fn import_table(
+        &mut self,
+        rva0: I,
+        max_length: Option<I>,
+    ) -> Result<Option<Vec<u64>>, NotInRust> {
+        let (flag, size): (u64, I) = if self.plus {
+            (1 << 63, 8)
+        } else {
+            (0x8000_0000, 4)
+        };
         let mut table = Vec::new();
         let mut rva = rva0;
         let mut repeated = 0;
@@ -411,7 +418,11 @@ impl<'a> Pe<'a> {
                 Ok(d) if d.len() as I == size => d,
                 _ => return Ok(None),
             };
-            let aod = if self.plus { u64_at(d, 0) } else { u32_at(d, 0) as u64 };
+            let aod = if self.plus {
+                u64_at(d, 0)
+            } else {
+                u32_at(d, 0) as u64
+            };
             if aod as I >= rva0 && aod as I <= rva {
                 break;
             }
@@ -457,7 +468,11 @@ impl<'a> Pe<'a> {
         if empty(&iat) && empty(&ilt) {
             return Ok(Ok(Vec::new()));
         }
-        let table = if !empty(&ilt) { ilt.unwrap() } else { iat.unwrap() };
+        let table = if !empty(&ilt) {
+            ilt.unwrap()
+        } else {
+            iat.unwrap()
+        };
         let (flag, mask): (u64, u64) = if self.plus {
             (1 << 63, 0x7FFF_FFFF_FFFF_FFFF)
         } else {
@@ -733,8 +748,7 @@ impl<'a> Pe<'a> {
                         break;
                     }
                     let st_len = u16_at(st, 0) as I;
-                    let Ok(lang) = self.string_u_at_rva(otd + st_off + 6, 1 << 16, false)
-                    else {
+                    let Ok(lang) = self.string_u_at_rva(otd + st_off + 6, 1 << 16, false) else {
                         break;
                     };
                     let mut table: Vec<(Vec<u8>, Vec<u8>)> = Vec::new();
@@ -818,12 +832,12 @@ impl<'a> Pe<'a> {
     /// AttributeError, and the dynamic relocations are not in the port.
     fn load_config_ok(&mut self, rva: I) -> Result<(), NotInRust> {
         const F32: [u8; 52] = [
-            4, 4, 2, 2, 4, 4, 4, 4, 4, 4, 4, 4, 4, 4, 2, 2, 4, 4, 4, 4, 4, 4, 4, 4, 4, 2, 2, 4,
-            4, 4, 4, 4, 4, 4, 4, 4, 4, 4, 2, 2, 4, 4, 4, 4, 4, 4, 4, 4, 4, 4, 4, 4,
+            4, 4, 2, 2, 4, 4, 4, 4, 4, 4, 4, 4, 4, 4, 2, 2, 4, 4, 4, 4, 4, 4, 4, 4, 4, 2, 2, 4, 4,
+            4, 4, 4, 4, 4, 4, 4, 4, 4, 2, 2, 4, 4, 4, 4, 4, 4, 4, 4, 4, 4, 4, 4,
         ];
         const F64: [u8; 52] = [
-            4, 4, 2, 2, 4, 4, 4, 8, 8, 8, 8, 8, 8, 4, 2, 2, 8, 8, 8, 8, 8, 8, 8, 8, 4, 2, 2, 4,
-            4, 8, 8, 8, 8, 8, 8, 8, 8, 4, 2, 2, 8, 4, 4, 8, 8, 8, 8, 8, 8, 8, 8, 8,
+            4, 4, 2, 2, 4, 4, 4, 8, 8, 8, 8, 8, 8, 4, 2, 2, 8, 8, 8, 8, 8, 8, 8, 8, 4, 2, 2, 4, 4,
+            8, 8, 8, 8, 8, 8, 8, 8, 4, 2, 2, 8, 4, 4, 8, 8, 8, 8, 8, 8, 8, 8, 8,
         ];
         let fields: &[u8] = if self.plus { &F64 } else { &F32 };
         let dir_size = match self.get_data(rva, Some(4)) {
@@ -1049,7 +1063,12 @@ fn load(data: &[u8]) -> Result<Pe<'_>, NotInRust> {
     let (image_base, sa, fa, n_rva) = if plus {
         (u64_at(o, 24), u32_at(o, 32), u32_at(o, 36), u32_at(o, 108))
     } else {
-        (u32_at(o, 28) as u64, u32_at(o, 32), u32_at(o, 36), u32_at(o, 92))
+        (
+            u32_at(o, 28) as u64,
+            u32_at(o, 32),
+            u32_at(o, 36),
+            u32_at(o, 92),
+        )
     };
 
     // DATA_DIRECTORY
@@ -1236,7 +1255,9 @@ pub fn analyze_pe(data: &[u8], head: &[u8]) -> Option<(Vec<Hit>, Map<String, Val
         }
         let low = name.to_lowercase();
         if !STANDARD_SECTIONS.contains(&low.as_str())
-            && ![".text", ".data", ".rdata"].iter().any(|p| low.starts_with(p))
+            && ![".text", ".data", ".rdata"]
+                .iter()
+                .any(|p| low.starts_with(p))
         {
             odd.push(name);
         }
@@ -1244,7 +1265,10 @@ pub fn analyze_pe(data: &[u8], head: &[u8]) -> Option<(Vec<Hit>, Map<String, Val
     if !odd.is_empty() {
         hits.push((
             (5 * odd.len() as i64).min(15),
-            format!("Non-standard section names: {}", odd[..odd.len().min(5)].join(", ")),
+            format!(
+                "Non-standard section names: {}",
+                odd[..odd.len().min(5)].join(", ")
+            ),
         ));
     }
 
@@ -1257,7 +1281,10 @@ pub fn analyze_pe(data: &[u8], head: &[u8]) -> Option<(Vec<Hit>, Map<String, Val
         for imp in &e.imports {
             n_imports += 1;
             if let Some(n) = &imp.name {
-                if let Some(s) = SUSPICIOUS_IMPORTS.iter().find(|s| s.as_bytes() == n.as_slice()) {
+                if let Some(s) = SUSPICIOUS_IMPORTS
+                    .iter()
+                    .find(|s| s.as_bytes() == n.as_slice())
+                {
                     if !bad.contains(s) {
                         bad.push(s);
                     }
@@ -1290,7 +1317,12 @@ pub fn analyze_pe(data: &[u8], head: &[u8]) -> Option<(Vec<Hit>, Map<String, Val
     let signed = sec_dir.is_some_and(|(va, size)| va != 0 && size != 0);
     det.insert(
         "authenticode".into(),
-        if signed { "present (not verified)" } else { "absent" }.into(),
+        if signed {
+            "present (not verified)"
+        } else {
+            "absent"
+        }
+        .into(),
     );
 
     // overlay
@@ -1304,7 +1336,10 @@ pub fn analyze_pe(data: &[u8], head: &[u8]) -> Option<(Vec<Hit>, Map<String, Val
             }
             det.insert("overlay_size".into(), ((len - ov).max(0) as u64).into());
             if overlay.len() > 4096 && py_entropy(overlay) > HIGH_ENTROPY {
-                hits.push((15, format!("High-entropy overlay ({} bytes)", overlay.len())));
+                hits.push((
+                    15,
+                    format!("High-entropy overlay ({} bytes)", overlay.len()),
+                ));
             }
             if let Some(pos) = embedded_pe(overlay) {
                 hits.push((
@@ -1339,7 +1374,10 @@ pub fn analyze_pe(data: &[u8], head: &[u8]) -> Option<(Vec<Hit>, Map<String, Val
                 .map(|d| u32_at(d, 0) as u64)
         };
         if ptr.unwrap_or(0) != 0 {
-            hits.push((10, "TLS callbacks present (run before the entry point)".into()));
+            hits.push((
+                10,
+                "TLS callbacks present (run before the entry point)".into(),
+            ));
             det.insert("tls_callbacks".into(), true.into());
         }
     }
