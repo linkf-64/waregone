@@ -12,7 +12,8 @@
 
 Needs Rust 1.95 or newer (yara-x needs it). CI (`.github/workflows/ci.yml`) runs fmt,
 clippy (warnings are errors) and the tests on Linux and Windows, checks Rust 1.95, runs the
-Python tests on Python 3.10 and 3.13, and runs all Python tests with the Rust binaries.
+Python tests on Python 3.10 and 3.13 (Linux) and 3.12 (Windows), and runs all Python tests
+with the Rust binaries. All jobs block, the Windows jobs too.
 
 ```bash
 cd rust
@@ -81,9 +82,8 @@ Open-file attribution and the response by system:
 | Suspend | SIGSTOP | Suspend every thread (Toolhelp snapshot + `SuspendThread`) |
 | Kill | SIGSTOP, then SIGKILL | Suspend, then `TerminateProcess` |
 
-Python uses psutil for the same steps. The Windows code builds and passes clippy, but its
-tests (`suspend_and_kill_a_child_windows`, `open_file_is_found_with_restart_manager`) run
-only in CI on Windows. They have not run yet.
+Python uses psutil for the same steps. The Windows tests (`suspend_and_kill_a_child_windows`,
+`open_file_is_found_with_restart_manager`) run in CI on Windows and pass.
 
 ## Quarantine
 
@@ -130,7 +130,7 @@ agent makes the first pipe instance (`FILE_FLAG_FIRST_PIPE_INSTANCE`), so a seco
 another program cannot take the name. Remote clients are refused. The default pipe
 security applies: other users can open the pipe for read only, so they cannot send a
 request. `service install` is Linux-only; on Windows, start the agent from the app or with
-`wg-agent run`. The Windows tests run only in CI.
+`wg-agent run`. The Windows tests run in CI on Windows and pass.
 
 One JSON object per line:
 

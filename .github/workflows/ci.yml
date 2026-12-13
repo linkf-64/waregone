@@ -7,8 +7,7 @@
 #   integration  release build of the Rust binaries, then all Python tests (parity with
 #                the Rust scanner, the hybrid scan, quarantine, the real agent)
 #
-# The Windows jobs do not block yet ("continue-on-error"): the Rust code has cfg(windows)
-# parts that were never built on Windows. Remove continue-on-error when they are green.
+# All jobs block, the Windows jobs too (green since run 49052472212).
 
 name: CI
 
@@ -34,7 +33,6 @@ jobs:
   rust:
     name: Rust (${{ matrix.os }})
     runs-on: ${{ matrix.os }}
-    continue-on-error: ${{ matrix.os == 'windows-latest' }}
     strategy:
       fail-fast: false
       matrix:
@@ -77,7 +75,6 @@ jobs:
   python:
     name: Python ${{ matrix.python }} (${{ matrix.os }})
     runs-on: ${{ matrix.os }}
-    continue-on-error: ${{ matrix.os == 'windows-latest' }}
     strategy:
       fail-fast: false
       matrix:
