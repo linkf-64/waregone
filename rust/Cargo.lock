@@ -2871,6 +2871,8 @@ version = "0.7.0"
 dependencies = [
  "flate2",
  "libc",
+ "md-5",
+ "memchr",
  "rayon",
  "regex",
  "serde",

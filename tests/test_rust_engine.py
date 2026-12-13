@@ -61,7 +61,7 @@ def test_same_results_as_python(home, tmp_path):
     hy = rust_engine.HybridScan(wg=WG, scanner=sc)
     rs = sorted(key(f) for f in hy.run([data]))
     assert rs == py
-    assert hy.deep == 1        # the PE went to Python (ELF and ZIP are analysed in Rust)
+    assert hy.deep == 0        # PE, ELF and ZIP are all analysed in Rust
     assert hy.errors == []
     assert any(v == "malicious" for _, _, v, *_ in rs)
 
@@ -269,10 +269,83 @@ def test_zip_parts_not_in_rust_go_to_python(home, tmp_path):
     data.mkdir()
     (data / "vba.docm").write_bytes(_zip([("[Content_Types].xml", b"<T/>"), ("word/vbaProject.bin", b"x")]))
     (data / "bz2.zip").write_bytes(_zip([("e.com", EICAR)], zipfile.ZIP_BZIP2))
-    (data / "pe.zip").write_bytes(_zip([("a.exe", build_pe([(".text", 0x60000020, b"\x90" * 600)]))]))
+    (data / "pe.zip").write_bytes(_zip([("a.exe", b"MZ" + b"\0" * 58 + b"\x40\0\0\0" + b"PE\0\0junk")]))
     sc = Scanner()
     py = {Path(f.path).name: key(f)[2:] for f in sc.scan(data)}
     hy = rust_engine.HybridScan(wg=WG, scanner=sc)
     rs = {Path(f.path).name: key(f)[2:] for f in hy.run([data])}
     assert hy.deep == 3
     assert rs == py
+
+
+def pe_samples(root: Path) -> Path:
+    import random
+    d = root / "pe"
+    d.mkdir()
+    rnd = random.Random(7)
+    hi = rnd.randbytes(5000)
+    inner = build_pe()
+    bad = {"kernel32.dll": ["VirtualAllocEx", "WriteProcessMemory", "CreateRemoteThread", "Sleep"],
+           "ws2_32.dll": ["send"]}
+    samples = {
+        "plain.exe": build_pe(),
+        "inject.exe": build_pe(imports=bad),
+        "packed.exe": build_pe([("UPX0", 0xE0000080, b"\0"), ("UPX1", 0xE0000020, hi)]),
+        "overlay.exe": build_pe(overlay=hi + inner),
+        "signed.exe": build_pe(imports=bad, overlay=b"x" * 100, security=b"\x30" * 600),
+        "tls.exe": build_pe(tls_callback=True),
+        "res.exe": build_pe(resource_blob=inner),
+        "dotnet.exe": build_pe([(".text", 0x60000020, hi)], imports={"mscoree.dll": ["_CorExeMain"]}),
+        "svch0st.exe": build_pe(imports=bad),
+        "odd.dll": build_pe([(".text", 0x60000020, b"\x90" * 600), ("evil", 0xC0000040, b"a"),
+                             ("x\xff", 0x40000040, b"b")], dll=True),
+        "monitor.exe": build_pe([(".rdata", 0x40000040, b"taskmgr.exe\0procexp64.exe\0"
+                                  + "Process Hacker".encode("utf-16le") + b"\0\0System Informer\0")],
+                                imports={"user32.dll": ["FindWindowW", "EnumWindows", "GetWindowTextW"],
+                                         "kernel32.dll": ["CreateToolhelp32Snapshot", "IsDebuggerPresent"]}),
+    }
+    for name, blob in samples.items():
+        (d / name).write_bytes(blob)
+    return d
+
+
+@needs_wg
+def test_pe_analysis_same_as_python(home, tmp_path):
+    """PE deep analysis (pefile parity), masquerade and anti-monitoring run in Rust."""
+    data = pe_samples(tmp_path)
+    (data / "a.zip").write_bytes(_zip([("svchost.exe", build_pe()), ("chrome.exe", build_pe(tls_callback=True))]))
+    sc = Scanner()
+    py = {Path(f.path).name: key(f)[2:] for f in sc.scan(data)}
+    hy = rust_engine.HybridScan(wg=WG, scanner=sc)
+    rs = {Path(f.path).name: key(f)[2:] for f in hy.run([data])}
+    assert hy.deep == 0
+    assert rs == py
+    assert any("imphash" in r for r in py["inject.exe"][2])
+    assert any("TLS callbacks" in r for r in py["tls.exe"][2])
+    assert any("Name imitates" in r for r in py["svch0st.exe"][2])
+
+
+def test_rust_name_tables_match_python():
+    """rust/crates/wg-core/data/patterns.tsv holds copies of the Python name tables."""
+    from waregone.system import antimonitor
+    from waregone.system import names as N
+    tsv = Path(__file__).resolve().parent.parent / "rust/crates/wg-core/data/patterns.tsv"
+    tables: dict[str, list[str]] = {}
+    for line in tsv.read_text(encoding="utf-8").splitlines():
+        if line.startswith("#") or not line.strip():
+            continue
+        t, _pts, name, *_ = line.split("\t")
+        tables.setdefault(t, []).append(name)
+    dec = lambda apis: [a.decode() for a in apis]  # noqa: E731
+    assert tables["winmon"] == list(N.WINDOWS_MONITORS)
+    assert tables["linmon"] == list(N.LINUX_MONITORS)
+    assert tables["wintitle"] == list(N.WINDOW_TITLES)
+    assert tables["winclass"] == list(N.WINDOW_CLASSES)
+    assert sorted(tables["winweak"]) == sorted(N.WEAK_WINDOW_CLASSES)
+    assert tables["winenum"] == dec(antimonitor._ENUM_APIS)
+    assert tables["winfind"] == dec(antimonitor._FIND_APIS)
+    assert tables["wintext"] == dec(antimonitor._TEXT_APIS)
+    assert tables["windebug"] == dec(antimonitor._DEBUG_APIS)
+    assert tables["winwalk"] == ["EnumWindows", "EnumChildWindows"]
+    assert tables["winfg"] == ["GetForegroundWindow"]
+    assert tables["taskclass"] == ["TaskManagerWindow"]

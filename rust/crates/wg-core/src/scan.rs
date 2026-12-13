@@ -7,13 +7,14 @@
 //! 4. Double extension, script and shell patterns, file-name tricks
 //! 5. Reduced points in text/source/skip files are capped below "suspicious"
 //!
-//! 6. Deep analysis: ELF (`elf.rs`) and ZIP/OOXML with the members (`zip.rs`,
-//!    `Worker::scan_zip`), then file-name tricks and anti-monitoring (ELF and scripts)
+//! 6. Deep analysis: PE (`pe.rs`), ELF (`elf.rs`) and ZIP/OOXML with the members
+//!    (`zip.rs`, `Worker::scan_zip`), then file-name tricks, masquerade
+//!    (`masquerade.rs`) and anti-monitoring (`antimonitor.rs`)
 //!
-//! Not in Rust yet: PE and OLE deep analysis (also as ZIP members), bzip2/LZMA ZIP members,
-//! the OLE macro check of OOXML files with a VBA project, the PE masquerade and PE
-//! anti-monitoring checks, ClamAV and VirusTotal. These files get
-//! `details.deep_analysis` = [`NOT_IN_RUST`], and the desktop app scans them with Python.
+//! Not in Rust yet: OLE deep analysis (also as ZIP members), unusual PE files (see
+//! `pe.rs`), bzip2/LZMA ZIP members, the OLE macro check of OOXML files with a VBA
+//! project, ClamAV and VirusTotal. These files get `details.deep_analysis` =
+//! [`NOT_IN_RUST`], and the desktop app scans them with Python.
 
 use crate::allowlist::Allowlist;
 use crate::filetype::{classify, suffix, Kind};
@@ -377,6 +378,13 @@ impl Worker<'_> {
             f.detail("deep_analysis", NOT_IN_RUST);
         }
         f.verdict = sc.verdict(f.score);
+        if f.score > 0 {
+            if let Some(ih) = f.details.get("imphash").and_then(Value::as_str) {
+                if !ih.is_empty() {
+                    f.reasons.push(format!("PE imphash: {ih}"));
+                }
+            }
+        }
         f
     }
 
@@ -527,7 +535,7 @@ impl Worker<'_> {
                 "deep_analysis",
                 format!("skipped: file larger than {} MB", MAX_DEEP >> 20),
             );
-        } else if matches!(kind, Kind::Elf | Kind::Zip) {
+        } else if matches!(kind, Kind::Pe | Kind::Elf | Kind::Zip) {
             let whole;
             let data: &[u8] = match (src.data, src.path) {
                 (Some(d), _) => d,
@@ -537,7 +545,20 @@ impl Worker<'_> {
                 }
                 (None, None) => &[],
             };
-            if kind == Kind::Elf {
+            if kind == Kind::Pe {
+                match crate::pe::analyze_pe(data, head) {
+                    Some((hits, det)) => {
+                        for (pts, why) in hits {
+                            f.add(pts, why);
+                        }
+                        f.details.extend(det);
+                    }
+                    None => {
+                        f.detail("deep_analysis", NOT_IN_RUST);
+                        self.fallback = true;
+                    }
+                }
+            } else if kind == Kind::Elf {
                 let (hits, det) = crate::elf::analyze_elf(data, head);
                 for (pts, why) in hits {
                     f.add(pts, why);
@@ -553,6 +574,26 @@ impl Worker<'_> {
 
         for (pts, why) in h::name_hits(name) {
             f.add(pts as i64, why);
+        }
+        if kind == Kind::Pe {
+            let signed = f
+                .details
+                .get("authenticode")
+                .and_then(Value::as_str)
+                .is_some_and(|a| a.starts_with("present"));
+            let vi: BTreeMap<String, String> = f
+                .details
+                .get("version_info")
+                .and_then(Value::as_object)
+                .map(|m| {
+                    m.iter()
+                        .map(|(k, v)| (k.clone(), v.as_str().unwrap_or("").to_string()))
+                        .collect()
+                })
+                .unwrap_or_default();
+            for (pts, why) in crate::masquerade::pe_hits(name, full_path, &vi, signed) {
+                f.add(pts, why);
+            }
         }
         for (pts, why) in crate::antimonitor::static_hits(head, kind) {
             f.add(pts, why);

@@ -118,6 +118,16 @@ pub fn capped(kind: Kind) -> bool {
 }
 
 /// Python's `int(round(x))`: round half to even.
+/// Python `str.isspace` (Rust `char::is_whitespace` plus the separators U+001C..U+001F).
+pub fn py_isspace(c: char) -> bool {
+    c.is_whitespace() || ('\u{1c}'..='\u{1f}').contains(&c)
+}
+
+/// Python `str.strip()` without arguments.
+pub fn py_strip(s: &str) -> &str {
+    s.trim_matches(py_isspace)
+}
+
 pub fn py_round(x: f64) -> i64 {
     x.round_ties_even() as i64
 }
@@ -147,7 +157,7 @@ pub fn name_hits(name: &str) -> Vec<(u32, String)> {
     }
     if let Some((stem, ext)) = low.rsplit_once('.') {
         let risky = ["exe", "scr", "com", "bat", "cmd", "js", "vbs", "ps1", "hta"];
-        if risky.contains(&ext) && stem.ends_with("   ") && stem.trim().contains('.') {
+        if risky.contains(&ext) && stem.ends_with("   ") && py_strip(stem).contains('.') {
             hits.push((
                 40,
                 "File name hides its extension behind many spaces".to_string(),

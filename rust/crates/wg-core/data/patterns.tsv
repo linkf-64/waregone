@@ -1,4 +1,4 @@
-# table	points	reason or name	regex  (the same as the Python tables: SCRIPT_PATTERNS, SHELL_PATTERNS, elfscan.ELF_*, antimonitor, names.*_MONITORS)
+# table	points	reason or name	regex  (the same as the Python tables: SCRIPT_PATTERNS, SHELL_PATTERNS, elfscan.ELF_*, antimonitor, names.*_MONITORS, names.WINDOW_*, antimonitor._*_APIS)
 script	30	PowerShell encoded command	(?i-u)powershell[^\n]{0,80}-e(nc(odedcommand)?)?\s
 script	10	Base64 decoding in script	(?i-u)FromBase64String
 script	20	Dynamic code execution (IEX)	(?i-u)Invoke-Expression|\bIEX\b
@@ -65,3 +65,38 @@ linmon	0	ksysguard
 linmon	0	plasma-systemmonitor	
 linmon	0	mission-center	
 procchk	0	proc check	(?-u)\b(pgrep|pidof|ps\s+(-\w+\s+)*(aux|-e|-A))\b|/proc/\d*\*?/(comm|cmdline|stat)\b|/proc/%d/(comm|cmdline)
+winenum	0	CreateToolhelp32Snapshot	
+winenum	0	Process32FirstW	
+winenum	0	Process32First	
+winenum	0	EnumProcesses	
+winenum	0	NtQuerySystemInformation	
+winenum	0	WTSEnumerateProcesses	
+taskclass	0	TaskManagerWindow	
+wintitle	0	Task Manager	
+wintitle	0	Process Explorer	
+wintitle	0	Process Hacker	
+wintitle	0	System Informer	
+wintitle	0	Resource Monitor	
+winclass	0	TaskManagerWindow	
+winclass	0	PROCEXPL	
+winclass	0	MainWindowClassName	
+winclass	0	ResMon	
+winclass	0	OLLYDBG	
+winweak	0	MainWindowClassName	
+winweak	0	ResMon	
+winfind	0	FindWindowA	
+winfind	0	FindWindowW	
+winfind	0	FindWindowExA	
+winfind	0	FindWindowExW	
+winwalk	0	EnumWindows	
+winwalk	0	EnumChildWindows	
+wintext	0	GetWindowTextA	
+wintext	0	GetWindowTextW	
+wintext	0	GetClassNameA	
+wintext	0	GetClassNameW	
+winfg	0	GetForegroundWindow	
+windebug	0	IsDebuggerPresent	
+windebug	0	CheckRemoteDebuggerPresent	
+windebug	0	NtQueryInformationProcess	
+windebug	0	ProcessDebugPort	
+windebug	0	ProcessDebugObjectHandle	

@@ -155,8 +155,9 @@ Settings > Scan engine: "Automatic" or "Python only". `waregone/rust_engine.py`:
 
 1. `wg scan --jsonl` scans all files on all CPUs.
 2. Files whose deep analysis is not in Rust yet (`details.deep_analysis` starts with
-   "not in the Rust scanner yet") are scanned again by Python: PE and OLE files, and ZIP
-   files with such members, with bzip2/LZMA members or with a VBA macro project.
+   "not in the Rust scanner yet") are scanned again by Python: OLE files, unusual PE
+   files (see "PE analysis"), and ZIP files with such members, with bzip2/LZMA members
+   or with a VBA macro project.
 3. ClamAV and VirusTotal (if on) run in Python on the `wg` results.
 
 The results are the same as a Python-only scan (`tests/test_rust_engine.py`).
@@ -200,6 +201,28 @@ member, 256 MB in total), and each member as its own finding with all checks.
 Test result: 36 samples and 15,000 damaged ZIP files gave the same score, reasons and
 details in both. About 7 % went to Python (bzip2/LZMA, macros, PE members).
 
+## PE analysis
+
+`wg-core/src/pe.rs` does the same checks as `waregone/detect/pescan.py`: suspicious
+imports, UPX and packer sections, writable and executable sections, high-entropy
+sections and overlay, non-standard section names, the Authenticode check, embedded PE
+files in resources and overlay, TLS callbacks, .NET, the version information and the
+imphash (`ordlookup.rs` has the pefile ordinal tables). Python uses pefile 2024.8.26.
+The Rust parser does the same reads in the same order, also the pefile limits and the
+Python slice rules, so it gives the same result also for damaged files.
+
+`masquerade.rs` (names that imitate system programs, also with the version information)
+and the PE part of `antimonitor.rs` are also in Rust now.
+
+Some files go to Python, because pefile behaves there in a way that the port does not
+copy: files that pefile cannot load, errors that are not a `PEFormatError` (rich header,
+some debug and load configuration entries), sections that overlap in memory, a writable
+and executable section named PAGE, and files that make pefile loop for a long time.
+
+Test result: 5,394 files (PE files built with clang and lld-link, damaged copies, and
+PE files in ZIP files) gave the same score, reasons and details in both. About 8 %
+went to Python.
+
 ## Self-detection
 
 The binaries contain the YARA rules and the pattern table. In plain text, every scanner
@@ -210,9 +233,9 @@ is in `crates/wg-core/data/patterns.tsv`. It must stay the same as `SCRIPT_PATTE
 
 ## Differences from Python (today)
 
-- No deep analysis of PE and OLE files yet (also as ZIP members), no bzip2/LZMA ZIP
-  members, no OLE macro analysis of OOXML files, and no PE masquerade and PE
-  anti-monitoring checks. For these files, Python can give a higher score.
+- No deep analysis of OLE files and unusual PE files yet (also as ZIP members), no
+  bzip2/LZMA ZIP members, and no OLE macro analysis of OOXML files. For these files,
+  Python can give a higher score.
   `details.deep_analysis` tells you when this applies.
 - No ClamAV and no VirusTotal.
 - A folder that cannot be read is reported as an `error` result. Python skips it silently.
