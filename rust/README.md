@@ -121,9 +121,18 @@ Downloads), `response` (`alert`, `suspend`, `kill`), `canaries`, `scan`, `thresh
 `$WAREGONE_HOME/quarantine`, the desktop app default). The app page "Background agent" has
 a check box for `quarantine`; it applies at the next agent start.
 
-Socket: `$WG_AGENT_SOCKET`, else `$XDG_RUNTIME_DIR/waregone/agent.sock`. The folder is
+Linux socket: `$WG_AGENT_SOCKET`, else `$XDG_RUNTIME_DIR/waregone/agent.sock`. The folder is
 0700, the socket 0600, and the agent accepts only connections from the same user
-(`SO_PEERCRED`). One JSON object per line:
+(`SO_PEERCRED`).
+
+Windows named pipe: `$WG_AGENT_SOCKET`, else `\\.\pipe\waregone-agent-<USERNAME>`. The
+agent makes the first pipe instance (`FILE_FLAG_FIRST_PIPE_INSTANCE`), so a second agent or
+another program cannot take the name. Remote clients are refused. The default pipe
+security applies: other users can open the pipe for read only, so they cannot send a
+request. `service install` is Linux-only; on Windows, start the agent from the app or with
+`wg-agent run`. The Windows tests run only in CI.
+
+One JSON object per line:
 
 | Request | Answer |
 |---|---|
