@@ -7,10 +7,13 @@
 //! 4. Double extension, script and shell patterns, file-name tricks
 //! 5. Reduced points in text/source/skip files are capped below "suspicious"
 //!
-//! 6. ELF deep analysis (`elf.rs`), file-name tricks, anti-monitoring (ELF and scripts)
+//! 6. Deep analysis: ELF (`elf.rs`) and ZIP/OOXML with the members (`zip.rs`,
+//!    `Worker::scan_zip`), then file-name tricks and anti-monitoring (ELF and scripts)
 //!
-//! Not in Rust yet: PE/ZIP/OLE deep analysis, the PE masquerade and PE anti-monitoring
-//! checks, ClamAV and VirusTotal. These files get `details.deep_analysis` = [`NOT_IN_RUST`].
+//! Not in Rust yet: PE and OLE deep analysis (also as ZIP members), bzip2/LZMA ZIP members,
+//! the OLE macro check of OOXML files with a VBA project, the PE masquerade and PE
+//! anti-monitoring checks, ClamAV and VirusTotal. These files get
+//! `details.deep_analysis` = [`NOT_IN_RUST`], and the desktop app scans them with Python.
 
 use crate::allowlist::Allowlist;
 use crate::filetype::{classify, suffix, Kind};
@@ -34,6 +37,33 @@ pub const HEAD_SIZE: usize = 4 << 20;
 pub const MAX_DEEP: u64 = 64 << 20;
 /// `details.deep_analysis` for kinds that only Python analyses in depth today.
 pub const NOT_IN_RUST: &str = "not in the Rust scanner yet (use waregone scan)";
+
+/// Limits for ZIP scanning (`ArchiveLimits` in `waregone/detect/archives.py`).
+const ZIP_MAX_DEPTH: u32 = 3;
+const ZIP_MAX_MEMBERS: usize = 1000;
+const ZIP_MAX_TOTAL: i128 = 256 << 20;
+const ZIP_MAX_MEMBER: i128 = 64 << 20;
+const ZIP_MAX_RATIO: f64 = 200.0;
+const OOXML_MACRO_FREE: [&str; 6] = [".docx", ".xlsx", ".pptx", ".dotx", ".xltx", ".potx"];
+
+static TEMPLATE_RX: std::sync::LazyLock<[regex::bytes::Regex; 2]> =
+    std::sync::LazyLock::new(|| {
+        [
+            regex::bytes::Regex::new(
+                r#"(?i-u)Type="[^"]*attachedTemplate"[^>]*Target="(https?://[^"]+)""#,
+            )
+            .unwrap(),
+            regex::bytes::Regex::new(
+                r#"(?i-u)Target="(https?://[^"]+)"[^>]*Type="[^"]*attachedTemplate""#,
+            )
+            .unwrap(),
+        ]
+    });
+
+/// The first `n` characters (Python `s[:n]`).
+fn chars(s: &str, n: usize) -> String {
+    s.chars().take(n).collect()
+}
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
 #[serde(rename_all = "lowercase")]
@@ -220,6 +250,7 @@ impl Scanner {
     pub fn worker(&self) -> Worker<'_> {
         Worker {
             sc: self,
+            fallback: false,
             #[cfg(feature = "yara")]
             yara: self.rules.as_ref().map(|r| r.scanner()),
         }
@@ -293,6 +324,8 @@ impl Scanner {
 
 pub struct Worker<'s> {
     sc: &'s Scanner,
+    /// Set when a part of the current file needs the Python scanner (see [`NOT_IN_RUST`]).
+    fallback: bool,
     #[cfg(feature = "yara")]
     yara: Option<yara_x::Scanner<'s>>,
 }
@@ -330,13 +363,60 @@ impl Worker<'_> {
             .map(|n| n.to_string_lossy().into_owned())
             .unwrap_or_default();
         let full = f.path.clone();
-        if let Err(e) = self.analyze(&mut f, &name, &full, &head, size) {
+        self.fallback = false;
+        let data = (head.len() as u64 == size).then_some(head.as_slice());
+        let mut budget = ZIP_MAX_TOTAL;
+        let src = Source {
+            data,
+            path: Some(path),
+        };
+        if let Err(e) = self.analyze(&mut f, &name, &full, &head, size, src, 0, &mut budget) {
             return Finding::error(path, e.to_string());
+        }
+        if self.fallback {
+            f.detail("deep_analysis", NOT_IN_RUST);
         }
         f.verdict = sc.verdict(f.score);
         f
     }
 
+    /// `Scanner._scan_member`: one ZIP member, scanned from memory.
+    fn scan_member(
+        &mut self,
+        display: String,
+        data: &[u8],
+        depth: u32,
+        budget: &mut i128,
+    ) -> Finding {
+        let mut m = Finding::new(Path::new(""));
+        m.path = display;
+        m.sha256 = crate::hash::sha256_bytes(data);
+        if self.sc.allowlist.hash_allowed(&m.sha256) {
+            m.detail("allowlisted", "sha256");
+            return m;
+        }
+        let name = m.path.rsplit('!').next().unwrap_or("").to_string();
+        let head = &data[..data.len().min(HEAD_SIZE)];
+        let src = Source {
+            data: Some(data),
+            path: None,
+        };
+        // No file is read for a member, so analyze cannot fail.
+        let _ = self.analyze(
+            &mut m,
+            &name,
+            &name,
+            head,
+            data.len() as u64,
+            src,
+            depth,
+            budget,
+        );
+        m.verdict = self.sc.verdict(m.score);
+        m
+    }
+
+    #[allow(clippy::too_many_arguments)]
     fn analyze(
         &mut self,
         f: &mut Finding,
@@ -344,6 +424,9 @@ impl Worker<'_> {
         full_path: &str,
         head: &[u8],
         size: u64,
+        src: Source<'_>,
+        depth: u32,
+        budget: &mut i128,
     ) -> io::Result<()> {
         let sc = self.sc;
         let kind = classify(name, head);
@@ -444,21 +527,28 @@ impl Worker<'_> {
                 "deep_analysis",
                 format!("skipped: file larger than {} MB", MAX_DEEP >> 20),
             );
-        } else if kind == Kind::Elf {
+        } else if matches!(kind, Kind::Elf | Kind::Zip) {
             let whole;
-            let data: &[u8] = if head.len() as u64 == size {
-                head
-            } else {
-                whole = std::fs::read(full_path)?;
-                &whole
+            let data: &[u8] = match (src.data, src.path) {
+                (Some(d), _) => d,
+                (None, Some(p)) => {
+                    whole = std::fs::read(p)?;
+                    &whole
+                }
+                (None, None) => &[],
             };
-            let (hits, det) = crate::elf::analyze_elf(data, head);
-            for (pts, why) in hits {
-                f.add(pts, why);
+            if kind == Kind::Elf {
+                let (hits, det) = crate::elf::analyze_elf(data, head);
+                for (pts, why) in hits {
+                    f.add(pts, why);
+                }
+                f.details.extend(det);
+            } else {
+                self.scan_zip(f, data, depth, budget);
             }
-            f.details.extend(det);
         } else if deep_kind {
             f.detail("deep_analysis", NOT_IN_RUST);
+            self.fallback = true;
         }
 
         for (pts, why) in h::name_hits(name) {
@@ -474,6 +564,196 @@ impl Worker<'_> {
         }
         f.add_points(weak);
         Ok(())
+    }
+
+    /// `Scanner._scan_zip` and `archives.scan_zip`: the container checks, then each
+    /// member as its own finding. The most dangerous member adds its score.
+    fn scan_zip(&mut self, f: &mut Finding, data: &[u8], depth: u32, budget: &mut i128) {
+        use crate::zip::{open, OpenError, ReadError};
+        let display = f.path.clone();
+        let mut hits: Vec<(i64, String)> = Vec::new();
+        let mut members: Vec<Finding> = Vec::new();
+        match open(data) {
+            Err(OpenError::Bad) => f.detail("zip_error", "bad zip"),
+            Err(OpenError::Other(e)) => f.detail("zip_error", chars(&e, 100)),
+            Ok(zf) => {
+                f.detail("members", zf.infos.len());
+                let ext = suffix(display.rsplit('!').next().unwrap_or(""));
+                self.ooxml_hits(f, &zf, &ext, &mut hits);
+                let n_infos = zf.infos.len();
+                if n_infos > ZIP_MAX_MEMBERS {
+                    hits.push((
+                        10,
+                        format!(
+                            "Archive has {n_infos} members (limit {ZIP_MAX_MEMBERS}); not all scanned"
+                        ),
+                    ));
+                }
+                let (mut encrypted, mut traversal, mut skipped_large) = (0, 0, 0u64);
+                for i in 0..n_infos.min(ZIP_MAX_MEMBERS) {
+                    let info = &zf.infos[i];
+                    if info.is_dir() {
+                        continue;
+                    }
+                    let n = info.filename.clone();
+                    if n.starts_with('/') || n.replace('\\', "/").split('/').any(|p| p == "..") {
+                        traversal += 1;
+                    }
+                    if info.flag_bits & 1 != 0 {
+                        encrypted += 1;
+                        continue;
+                    }
+                    let ratio = info.file_size as f64 / info.compress_size.max(1) as f64;
+                    if info.file_size > (1 << 20) && ratio > ZIP_MAX_RATIO {
+                        hits.push((
+                            30,
+                            format!("Possible zip bomb: member {n} ratio {ratio:.0}:1; skipped"),
+                        ));
+                        continue;
+                    }
+                    if info.file_size > ZIP_MAX_MEMBER || info.file_size > *budget {
+                        skipped_large += 1;
+                        continue;
+                    }
+                    let member = match zf.read(i, info.file_size + 1) {
+                        Ok(d) => d,
+                        Err(ReadError::Failed) => Vec::new(),
+                        Err(ReadError::NotInRust) => {
+                            self.fallback = true;
+                            continue;
+                        }
+                    };
+                    *budget -= member.len() as i128;
+                    let inner = format!("{display}!{n}");
+                    let nested =
+                        member.starts_with(b"PK\x03\x04") || member.starts_with(b"PK\x05\x06");
+                    if nested && depth + 1 > ZIP_MAX_DEPTH {
+                        hits.push((10, format!("Nested archive too deep: {inner}")));
+                        continue;
+                    }
+                    members.push(self.scan_member(inner, &member, depth + 1, budget));
+                }
+                if skipped_large > 0 {
+                    f.detail("skipped_large", skipped_large);
+                }
+                if encrypted > 0 {
+                    hits.push((
+                        10,
+                        format!("{encrypted} encrypted member(s) cannot be inspected"),
+                    ));
+                }
+                if traversal > 0 {
+                    hits.push((
+                        15,
+                        format!("{traversal} member(s) with path traversal names"),
+                    ));
+                }
+            }
+        }
+        for (pts, why) in hits {
+            f.add(pts, why);
+        }
+        if f.details.get("vba_macros") == Some(&Value::Bool(true)) {
+            // Python adds the oletools macro analysis of the document.
+            self.fallback = true;
+        }
+        let flagged: Vec<&Finding> = members.iter().filter(|m| m.score > 0).collect();
+        let Some(&top) = flagged
+            .iter()
+            .fold(None::<&&Finding>, |best, m| match best {
+                Some(b) if b.score >= m.score => Some(b),
+                _ => Some(m),
+            })
+        else {
+            return;
+        };
+        let why: Vec<&str> = top.reasons.iter().take(4).map(String::as_str).collect();
+        f.add(
+            top.score as i64,
+            format!("Member {}: {}", top.path, why.join("; ")),
+        );
+        let list: Vec<Value> = flagged
+            .iter()
+            .map(|m| serde_json::to_value(m).unwrap_or(Value::Null))
+            .collect();
+        f.detail("members_flagged", list);
+        for m in &flagged {
+            if !std::ptr::eq(*m, top) {
+                f.reasons.push(format!(
+                    "Member {} ({}, score {})",
+                    m.path,
+                    m.verdict.as_str(),
+                    m.score
+                ));
+            }
+        }
+    }
+
+    /// `archives._ooxml_hits`: macros, Excel 4.0 sheets and remote templates.
+    fn ooxml_hits(
+        &mut self,
+        f: &mut Finding,
+        zf: &crate::zip::Archive<'_>,
+        ext: &str,
+        hits: &mut Vec<(i64, String)>,
+    ) {
+        use crate::zip::ReadError;
+        let names: Vec<&str> = zf.infos.iter().map(|i| i.filename.as_str()).collect();
+        if !names.contains(&"[Content_Types].xml") {
+            return;
+        }
+        f.detail("ooxml", true);
+        if let Some(v) = names
+            .iter()
+            .find(|n| n.to_lowercase().ends_with("vbaproject.bin"))
+        {
+            hits.push((
+                40,
+                format!("Office document contains a VBA macro project ({v})"),
+            ));
+            if OOXML_MACRO_FREE.contains(&ext) {
+                hits.push((
+                    20,
+                    format!("Macro project inside a macro-free extension ({ext})"),
+                ));
+            }
+            f.detail("vba_macros", true);
+        }
+        if names.iter().any(|n| {
+            let l = n.to_lowercase();
+            l.starts_with("xl/macrosheets/") || l.starts_with("xl/externallinks/")
+        }) {
+            hits.push((10, "Excel 4.0 macro sheet or external links".into()));
+        }
+        for n in &names {
+            if !n.ends_with(".rels") {
+                continue;
+            }
+            let Some(i) = zf.index_of(n) else { continue };
+            let raw = if zf.infos[i].file_size < (1 << 20) {
+                match zf.read_all(i) {
+                    Ok(d) => d,
+                    Err(ReadError::Failed) => continue,
+                    Err(ReadError::NotInRust) => {
+                        self.fallback = true;
+                        continue;
+                    }
+                }
+            } else {
+                Vec::new()
+            };
+            let m = TEMPLATE_RX[0]
+                .captures(&raw)
+                .or_else(|| TEMPLATE_RX[1].captures(&raw));
+            if let Some(c) = m {
+                let url = String::from_utf8_lossy(&c[1]);
+                hits.push((
+                    30,
+                    format!("Remote template injection: {}", chars(&url, 100)),
+                ));
+                break;
+            }
+        }
     }
 
     #[cfg(feature = "yara")]
@@ -506,6 +786,15 @@ impl Worker<'_> {
         let _ = suffix;
         None
     }
+}
+
+/// Where `analyze` gets the whole content for deep analysis.
+#[derive(Clone, Copy)]
+struct Source<'a> {
+    /// The whole file or member, when it is in memory.
+    data: Option<&'a [u8]>,
+    /// The file on disk (None for ZIP members).
+    path: Option<&'a Path>,
 }
 
 impl Finding {

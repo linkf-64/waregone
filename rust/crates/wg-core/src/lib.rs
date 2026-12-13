@@ -17,6 +17,7 @@ pub mod quarantine;
 pub mod rules;
 pub mod scan;
 pub mod walk;
+pub mod zip;
 
 pub use hash::{sha256_bytes, sha256_file};
 pub use hashlist::HashList;

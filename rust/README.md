@@ -154,8 +154,9 @@ The app scans with `wg` when it finds the program (`rust/target/release/wg`,
 Settings > Scan engine: "Automatic" or "Python only". `waregone/rust_engine.py`:
 
 1. `wg scan --jsonl` scans all files on all CPUs.
-2. Files whose deep analysis is not in Rust yet (PE, ZIP, OLE: `details.deep_analysis`
-   starts with "not in the Rust scanner yet") are scanned again by Python.
+2. Files whose deep analysis is not in Rust yet (`details.deep_analysis` starts with
+   "not in the Rust scanner yet") are scanned again by Python: PE and OLE files, and ZIP
+   files with such members, with bzip2/LZMA members or with a VBA macro project.
 3. ClamAV and VirusTotal (if on) run in Python on the `wg` results.
 
 The results are the same as a Python-only scan (`tests/test_rust_engine.py`).
@@ -182,6 +183,23 @@ changed; 206 of them "Malformed ELF") gave the same score, reasons and details i
 `wg-core/src/antimonitor.rs` does the anti-monitoring check for ELF files and scripts
 (Python `antimonitor.static_hits`). Before, Rust did not do it for scripts.
 
+## ZIP and OOXML analysis
+
+`wg-core/src/zip.rs` reads ZIP files as CPython 3.12 `zipfile` does, step by step: the
+end records (also zip64 and data in front of the archive), the central directory, the
+file name rules (cp437 or UTF-8, the 0x7075 field), the local header checks, the
+overlapped-entry check, and the chunked read loop with the CRC check. So a damaged
+member fails at the same place, and Python and Rust see the same member data. Deflate
+uses the `zlib-rs` backend of `flate2` (a port of zlib, as in CPython).
+
+`Worker::scan_zip` in `scan.rs` follows `archives.scan_zip` and `Scanner._scan_zip`: OOXML
+macro projects, Excel 4.0 sheets and remote templates, zip bombs, encrypted members,
+path traversal names, nesting (3 levels), the limits (1000 members, 64 MB for each
+member, 256 MB in total), and each member as its own finding with all checks.
+
+Test result: 36 samples and 15,000 damaged ZIP files gave the same score, reasons and
+details in both. About 7 % went to Python (bzip2/LZMA, macros, PE members).
+
 ## Self-detection
 
 The binaries contain the YARA rules and the pattern table. In plain text, every scanner
@@ -192,8 +210,9 @@ is in `crates/wg-core/data/patterns.tsv`. It must stay the same as `SCRIPT_PATTE
 
 ## Differences from Python (today)
 
-- No deep analysis of PE, ZIP and OLE files yet, and no PE masquerade and PE
-  anti-monitoring checks. For these kinds, Python can give a higher score.
+- No deep analysis of PE and OLE files yet (also as ZIP members), no bzip2/LZMA ZIP
+  members, no OLE macro analysis of OOXML files, and no PE masquerade and PE
+  anti-monitoring checks. For these files, Python can give a higher score.
   `details.deep_analysis` tells you when this applies.
 - No ClamAV and no VirusTotal.
 - A folder that cannot be read is reported as an `error` result. Python skips it silently.

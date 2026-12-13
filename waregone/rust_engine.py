@@ -2,8 +2,8 @@
 
 `wg scan --jsonl` does hashes, YARA rules and heuristics on all CPUs. Python then:
 
-- rescans the files whose deep analysis is not in Rust yet (PE, ZIP, OLE: Rust sets
-  `details.deep_analysis` to NOT_IN_RUST; ELF is analysed in Rust),
+- rescans the files whose deep analysis is not in Rust yet (PE, OLE, and some ZIP files:
+  Rust sets `details.deep_analysis` to NOT_IN_RUST; ELF and ZIP are analysed in Rust),
 - runs the optional engines (ClamAV, VirusTotal) on the results, as `Scanner` does.
 
 So the results are the same as `Scanner.scan`, only faster. The environment variable
