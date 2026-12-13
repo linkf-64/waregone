@@ -2,7 +2,9 @@
 //! `waregone/realtime/attribution.py`:
 //!
 //! 1. (strong) processes that hold the affected file, or a writable file in a watched
-//!    folder, open. Linux reads `/proc/<pid>/fd`. Not available on Windows yet.
+//!    folder, open. Linux reads `/proc/<pid>/fd`. Windows asks the Restart Manager
+//!    (the API that installers use to find programs that have a file open) about the
+//!    file, then about the most recently changed files in the same folder.
 //! 2. (weak, information only) the process that wrote the most bytes in a short sample.
 //!
 //! Limits: a short-lived handle (open, write, close) is often gone before we look.
@@ -123,10 +125,156 @@ fn fd_writable(proc_dir: &Path, fd: &str) -> bool {
         .unwrap_or(true)
 }
 
-#[cfg(not(target_os = "linux"))]
+#[cfg(not(any(target_os = "linux", windows)))]
 pub fn find_open_file_holders(_path: &Path, _roots: &[String]) -> Vec<Suspect> {
     let _ = (key, under);
     Vec::new()
+}
+
+/// Windows Search opens new files to index them: never a suspect.
+#[cfg(windows)]
+const BENIGN_HOLDERS: &[&str] = &[
+    "searchindexer.exe",
+    "searchprotocolhost.exe",
+    "searchfilterhost.exe",
+];
+
+/// At most this many recently changed files of the folder are asked about.
+#[cfg(windows)]
+const MAX_SIBLINGS: usize = 64;
+
+#[cfg(windows)]
+pub fn find_open_file_holders(path: &Path, roots: &[String]) -> Vec<Suspect> {
+    let me = std::process::id();
+    let to_suspects = |pids: Vec<u32>, c: Confidence| -> Vec<Suspect> {
+        let names = process_names(&pids);
+        pids.into_iter()
+            .filter(|&p| p != me)
+            .map(|pid| Suspect {
+                pid,
+                name: names.get(&pid).cloned().unwrap_or_default(),
+                confidence: c.clone(),
+            })
+            .filter(|s| !BENIGN_HOLDERS.contains(&s.name.to_lowercase().as_str()))
+            .collect()
+    };
+    let exact = to_suspects(rm_holders(&[path.to_path_buf()]), Confidence::OpenFile);
+    if !exact.is_empty() {
+        return exact;
+    }
+    // The folder: only inside a watched root.
+    let Some(dir) = path.parent() else {
+        return Vec::new();
+    };
+    let dkey = key(dir);
+    if !roots.iter().any(|r| under(&dkey, &key(Path::new(r)))) {
+        return Vec::new();
+    }
+    let mut files: Vec<(std::time::SystemTime, std::path::PathBuf)> = std::fs::read_dir(dir)
+        .map(|rd| {
+            rd.flatten()
+                .filter_map(|e| {
+                    let md = e.metadata().ok()?;
+                    if !md.is_file() {
+                        return None;
+                    }
+                    Some((md.modified().ok()?, e.path()))
+                })
+                .filter(|(_, p)| p != path)
+                .collect()
+        })
+        .unwrap_or_default();
+    files.sort_by_key(|f| std::cmp::Reverse(f.0));
+    let recent: Vec<std::path::PathBuf> =
+        files.into_iter().take(MAX_SIBLINGS).map(|f| f.1).collect();
+    if recent.is_empty() {
+        return Vec::new();
+    }
+    to_suspects(rm_holders(&recent), Confidence::OpenFileInFolder)
+}
+
+#[cfg(windows)]
+fn process_names(pids: &[u32]) -> std::collections::HashMap<u32, String> {
+    use sysinfo::{Pid, ProcessesToUpdate};
+    let Some(mut sys) = crate::safety::system() else {
+        return Default::default();
+    };
+    let list: Vec<Pid> = pids.iter().map(|&p| Pid::from_u32(p)).collect();
+    sys.refresh_processes(ProcessesToUpdate::Some(&list), true);
+    pids.iter()
+        .filter_map(|&p| {
+            sys.process(Pid::from_u32(p))
+                .map(|pr| (p, pr.name().to_string_lossy().into_owned()))
+        })
+        .collect()
+}
+
+/// Process IDs that have one of `files` open (Restart Manager). Empty on any error.
+#[cfg(windows)]
+fn rm_holders(files: &[std::path::PathBuf]) -> Vec<u32> {
+    use std::os::windows::ffi::OsStrExt;
+    use windows_sys::Win32::Foundation::ERROR_MORE_DATA;
+    use windows_sys::Win32::System::RestartManager::{
+        RmEndSession, RmGetList, RmRegisterResources, RmStartSession, CCH_RM_SESSION_KEY,
+        RM_PROCESS_INFO,
+    };
+    let wide: Vec<Vec<u16>> = files
+        .iter()
+        .map(|f| {
+            f.as_os_str()
+                .encode_wide()
+                .chain(std::iter::once(0))
+                .collect()
+        })
+        .collect();
+    let ptrs: Vec<*const u16> = wide.iter().map(|w| w.as_ptr()).collect();
+    let mut out = Vec::new();
+    // SAFETY: the buffers outlive the calls; the session is always ended.
+    unsafe {
+        let mut session = 0u32;
+        let mut session_key = [0u16; CCH_RM_SESSION_KEY as usize + 1];
+        if RmStartSession(&mut session, 0, session_key.as_mut_ptr()) != 0 {
+            return out;
+        }
+        if RmRegisterResources(
+            session,
+            ptrs.len() as u32,
+            ptrs.as_ptr(),
+            0,
+            std::ptr::null(),
+            0,
+            std::ptr::null(),
+        ) == 0
+        {
+            let mut cap: u32 = 16;
+            for _ in 0..4 {
+                let mut buf: Vec<RM_PROCESS_INFO> = vec![std::mem::zeroed(); cap as usize];
+                let (mut needed, mut count, mut reasons) = (0u32, cap, 0u32);
+                let r = RmGetList(
+                    session,
+                    &mut needed,
+                    &mut count,
+                    buf.as_mut_ptr(),
+                    &mut reasons,
+                );
+                if r == ERROR_MORE_DATA {
+                    cap = needed + 8;
+                    continue;
+                }
+                if r == 0 {
+                    out = buf[..count as usize]
+                        .iter()
+                        .map(|p| p.Process.dwProcessId)
+                        .collect();
+                }
+                break;
+            }
+        }
+        RmEndSession(session);
+    }
+    out.sort_unstable();
+    out.dedup();
+    out
 }
 
 /// Bytes written so far by each process (pid -> (name, bytes)).
@@ -217,6 +365,46 @@ pub fn attribute(path: &Path, roots: &[String]) -> Vec<Suspect> {
         return found;
     }
     top_writer(Duration::from_millis(250)).into_iter().collect()
+}
+
+#[cfg(all(test, windows))]
+mod windows_tests {
+    use super::*;
+
+    #[test]
+    fn open_file_is_found_with_restart_manager() {
+        let dir = tempfile::tempdir().unwrap();
+        let f = dir.path().join("held.txt");
+        let mut child = std::process::Command::new("powershell")
+            .args([
+                "-NoProfile",
+                "-Command",
+                &format!(
+                    "$f=[IO.File]::Open('{}','OpenOrCreate','ReadWrite','ReadWrite'); Start-Sleep 30",
+                    f.display()
+                ),
+            ])
+            .spawn()
+            .unwrap();
+        let end = std::time::Instant::now() + Duration::from_secs(20);
+        let mut found = Vec::new();
+        while std::time::Instant::now() < end {
+            if f.exists() {
+                found = find_open_file_holders(&f, &[dir.path().to_string_lossy().into_owned()]);
+                if !found.is_empty() {
+                    break;
+                }
+            }
+            std::thread::sleep(Duration::from_millis(200));
+        }
+        let _ = child.kill();
+        let _ = child.wait();
+        let s = found
+            .iter()
+            .find(|s| s.pid == child.id())
+            .unwrap_or_else(|| panic!("{found:?}"));
+        assert_eq!(s.confidence, Confidence::OpenFile);
+    }
 }
 
 #[cfg(all(test, target_os = "linux"))]

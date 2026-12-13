@@ -73,11 +73,17 @@ fake-ransom attack /tmp/wg-sandbox --delay-ms 20 --linger 15
 In this test, the guard suspended the simulator after 3 of 62 files: the first file it
 touched was the canary `!000_waregone_canary.docx`.
 
-Guard differences from Python:
+Open-file attribution and the response by system:
 
-- Open-file attribution is Linux only (`/proc`). On Windows only the weak "top writer"
-  guess is available, so the guard does not act on a process there yet.
-- `--response suspend` is not available on Windows yet (`kill` works).
+| | Linux | Windows |
+|---|---|---|
+| Open files | `/proc/<pid>/fd` | Restart Manager: the file, then the 64 most recently changed files of its folder. Windows Search processes are ignored |
+| Suspend | SIGSTOP | Suspend every thread (Toolhelp snapshot + `SuspendThread`) |
+| Kill | SIGSTOP, then SIGKILL | Suspend, then `TerminateProcess` |
+
+Python uses psutil for the same steps. The Windows code builds and passes clippy, but its
+tests (`suspend_and_kill_a_child_windows`, `open_file_is_found_with_restart_manager`) run
+only in CI on Windows. They have not run yet.
 
 ## Quarantine
 
