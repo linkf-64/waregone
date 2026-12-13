@@ -3,7 +3,7 @@
 //!   wg-agent run                   run the guard in the foreground (systemd uses this)
 //!   wg-agent status | alerts | stop
 //!   wg-agent config [--path DIR]... [--response MODE] [--quarantine|--no-quarantine]
-//!   wg-agent service print | install | uninstall
+//!   wg-agent service print | install | uninstall   (systemd user unit; Windows: Run key)
 
 use clap::{Args, Parser, Subcommand};
 use std::path::PathBuf;
@@ -45,7 +45,7 @@ enum Cmd {
     Stop,
     /// Show the settings, or change them ($WAREGONE_HOME/agent.json)
     Config(Overrides),
-    /// The systemd user service
+    /// Start at login: the systemd user service (Linux) or the Run registry value (Windows)
     Service {
         #[arg(value_parser = ["print", "install", "uninstall"])]
         action: String,
@@ -182,13 +182,48 @@ fn cmd_config(o: Overrides) -> Result<u8, String> {
     Ok(0)
 }
 
+#[cfg(windows)]
+fn cmd_service(action: &str) -> Result<u8, String> {
+    use wg_agent::service::{
+        delete_run_value, run_command, run_value, set_run_value, RUN_KEY, RUN_VALUE, WINDOWLESS_EXE,
+    };
+    let exe = std::env::current_exe().map_err(|e| e.to_string())?;
+    let w = exe.with_file_name(WINDOWLESS_EXE);
+    let reg = |e: std::io::Error| format!("HKCU\\{RUN_KEY}: {e}");
+    match action {
+        "print" => {
+            println!("HKCU\\{RUN_KEY}");
+            println!("  {RUN_VALUE} = {}", run_command(&w));
+            match run_value(RUN_VALUE).map_err(reg)? {
+                Some(v) => println!("Installed: {v}"),
+                None => println!("Not installed."),
+            }
+        }
+        "install" => {
+            if !w.is_file() {
+                return Err(format!(
+                    "{} not found: build it with `cargo build --release` (it is next to wg-agent.exe)",
+                    w.display()
+                ));
+            }
+            set_run_value(RUN_VALUE, &run_command(&w)).map_err(reg)?;
+            println!("The agent now starts at each login ({}).", w.display());
+            println!("To start it now: wg-agent run, or Start in the desktop app.");
+        }
+        _ => {
+            if delete_run_value(RUN_VALUE).map_err(reg)? {
+                println!("The agent no longer starts at login. To stop it now: wg-agent stop");
+            } else {
+                println!("Start at login was not installed.");
+            }
+        }
+    }
+    Ok(0)
+}
+
+#[cfg(not(windows))]
 fn cmd_service(action: &str) -> Result<u8, String> {
     use wg_agent::service::{systemd_unit, unit_path};
-    if cfg!(windows) && action != "print" {
-        return Err(
-            "start at login is not available on Windows yet: run `wg-agent run` instead".into(),
-        );
-    }
     let exe = std::env::current_exe().map_err(|e| e.to_string())?;
     let exe = std::fs::canonicalize(&exe).unwrap_or(exe);
     match action {

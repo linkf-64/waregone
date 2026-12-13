@@ -104,3 +104,49 @@ fn status_and_stop_over_the_local_connection() {
     assert!(!canary.exists(), "canaries are removed on stop");
     assert!(request(&ep, &json!({"cmd": "ping"})).is_err());
 }
+
+/// The windowless program that the Windows login start runs: same agent, no console.
+#[test]
+fn windowless_agent_runs_and_stops() {
+    let tmp = tempfile::tempdir().unwrap();
+    let home = tmp.path().join("home");
+    let watch = tmp.path().join("docs");
+    std::fs::create_dir_all(&watch).unwrap();
+    std::fs::create_dir_all(&home).unwrap();
+    // wg-agentw has no options: it reads the settings file.
+    std::fs::write(
+        home.join("agent.json"),
+        serde_json::to_string(&json!({"paths": [watch], "scan": false})).unwrap(),
+    )
+    .unwrap();
+    let ep = endpoint(tmp.path());
+    let mut child = Command::new(env!("CARGO_BIN_EXE_wg-agentw"))
+        .env("WAREGONE_HOME", &home)
+        .env("WG_AGENT_SOCKET", &ep)
+        .arg("run")
+        .stdout(Stdio::null())
+        .stderr(Stdio::null())
+        .spawn()
+        .unwrap();
+    let end = Instant::now() + Duration::from_secs(15);
+    let status = loop {
+        if let Ok(v) = request(&ep, &json!({"cmd": "status"})) {
+            break v;
+        }
+        if Instant::now() > end || child.try_wait().ok().flatten().is_some() {
+            let _ = child.kill();
+            let _ = child.wait();
+            let log = std::fs::read_to_string(home.join("wg-agentw.log")).unwrap_or_default();
+            panic!("wg-agentw did not answer: {log}");
+        }
+        std::thread::sleep(Duration::from_millis(100));
+    };
+    assert_eq!(status["ok"], true, "{status}");
+    assert_eq!(status["paths"][0], watch.to_str().unwrap(), "{status}");
+    request(&ep, &json!({"cmd": "stop"})).unwrap();
+    let st = wait_exit(&mut child, 15).unwrap_or_else(|| {
+        let _ = child.kill();
+        panic!("wg-agentw did not stop")
+    });
+    assert!(st.success(), "{st:?}");
+}

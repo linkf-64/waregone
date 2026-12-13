@@ -97,9 +97,23 @@ def test_socket_path_rules_windows(monkeypatch):
     monkeypatch.delenv("WG_AGENT_SOCKET", raising=False)
     monkeypatch.setenv("USERNAME", "Jo Smith/x")
     assert str(ac.socket_path()) == r"\\.\pipe\waregone-agent-JoSmithx"
+    # Login start: the HKCU Run value.
+    monkeypatch.setattr(ac, "_run_value", lambda: None)
     assert not ac.unit_installed()
-    with pytest.raises(ac.AgentError, match="not available on Windows"):
-        ac.install_service()
+    monkeypatch.setattr(ac, "_run_value", lambda: r'"C:\w\wg-agentw.exe" run')
+    assert ac.unit_installed()
+
+
+def test_install_service_windows_starts_the_agent(monkeypatch, tmp_path):
+    monkeypatch.setattr(ac, "WINDOWS", True)
+    calls = []
+    monkeypatch.setattr(ac, "find_binary", lambda: tmp_path / "wg-agent.exe")
+    monkeypatch.setattr(ac.subprocess, "run", lambda cmd, **kw: calls.append(cmd) or
+                        subprocess.CompletedProcess(cmd, 0, "", ""))
+    monkeypatch.setattr(ac, "status", lambda: None)
+    monkeypatch.setattr(ac, "start", lambda: calls.append("start") or "started")
+    assert "each login" in ac.install_service()
+    assert calls == [[str(tmp_path / "wg-agent.exe"), "service", "install"], "start"]
 
 
 def test_not_running(tmp_path, monkeypatch):

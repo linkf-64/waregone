@@ -20,6 +20,8 @@ import time
 from pathlib import Path
 
 UNIT = "wg-agent.service"
+RUN_KEY = r"Software\Microsoft\Windows\CurrentVersion\Run"   # Windows login start (per user)
+RUN_VALUE = "WaregoneAgent"
 
 
 class AgentError(Exception):
@@ -158,9 +160,20 @@ def find_binary() -> Path | None:
     return find_rust_binary("wg-agent")
 
 
+def _run_value() -> str | None:
+    """The Windows login start command (HKCU Run value), or None."""
+    try:
+        import winreg  # Windows only
+        with winreg.OpenKey(winreg.HKEY_CURRENT_USER, RUN_KEY) as k:
+            return str(winreg.QueryValueEx(k, RUN_VALUE)[0])
+    except (ImportError, OSError):
+        return None
+
+
 def unit_installed() -> bool:
+    """True if the agent starts at login (systemd user unit, or the Windows Run value)."""
     if WINDOWS:
-        return False
+        return _run_value() is not None
     base = Path(os.environ.get("XDG_CONFIG_HOME") or Path.home() / ".config")
     return (base / "systemd" / "user" / UNIT).is_file()
 
@@ -171,7 +184,7 @@ def _systemctl(*args: str) -> subprocess.CompletedProcess:
 
 def start() -> str:
     """Start the agent: with systemd if the service is installed, else as a background process."""
-    if unit_installed() and shutil.which("systemctl"):
+    if not WINDOWS and unit_installed() and shutil.which("systemctl"):
         r = _systemctl("start", UNIT)
         if r.returncode != 0:
             raise AgentError(r.stderr.strip() or "systemctl start failed")
@@ -180,9 +193,14 @@ def start() -> str:
     if exe is None:
         raise AgentError("wg-agent was not found. Build it: cd rust && cargo build --release")
     if WINDOWS:
+        # wg-agentw is the same agent without a console window.
+        from .rust_engine import find_rust_binary
+        w = find_rust_binary("wg-agentw")
+        cmd = [str(w), "run"] if w else [str(exe), "run", "--quiet"]
         flags = subprocess.DETACHED_PROCESS | subprocess.CREATE_NEW_PROCESS_GROUP
-        subprocess.Popen([str(exe), "run", "--quiet"], stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL,
+        subprocess.Popen(cmd, stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL,
                          stderr=subprocess.DEVNULL, creationflags=flags)
+        exe = Path(cmd[0])
     else:
         subprocess.Popen([str(exe), "run", "--quiet"], stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL,
                          stderr=subprocess.DEVNULL, start_new_session=True)
@@ -190,15 +208,18 @@ def start() -> str:
 
 
 def install_service() -> str:
-    """Write the systemd user unit and enable it (start now and at each login)."""
-    if WINDOWS:
-        raise AgentError("Start at login is not available on Windows yet. Use Start.")
+    """Start the agent now and at each login: the systemd user unit, or on Windows the
+    per-user Run registry value (`wg-agent service install` writes both kinds)."""
     exe = find_binary()
     if exe is None:
         raise AgentError("wg-agent was not found. Build it: cd rust && cargo build --release")
     r = subprocess.run([str(exe), "service", "install"], capture_output=True, text=True, timeout=20)
     if r.returncode != 0:
         raise AgentError(r.stderr.strip() or "wg-agent service install failed")
+    if WINDOWS:
+        if status() is None:
+            start()
+        return "The agent now starts at each login."
     for args in (("daemon-reload",), ("enable", "--now", UNIT)):
         r = _systemctl(*args)
         if r.returncode != 0:

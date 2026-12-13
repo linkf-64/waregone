@@ -40,7 +40,7 @@ Status on 2026-12-12:
 | 1 | Done (`wg hash`, `wg scan`) |
 | 2 | Done (`wg guard`, `fake-ransom`) |
 | 3 | YARA and ELF analysis done. The app scans with `wg` (Python does PE/ZIP/OLE). CI on GitHub: Linux and Windows, all jobs green and blocking |
-| 4 | `wg-agent`, systemd user unit, the app page and quarantine done. The agent and the app also run on Windows (named pipe); the Windows service is open |
+| 4 | `wg-agent`, systemd user unit, the app page and quarantine done. The agent and the app also run on Windows (named pipe, start at login with the per-user Run key) |
 
 ## Safety
 

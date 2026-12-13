@@ -44,7 +44,8 @@ class AgentPage(Page):
         self.start_btn = QPushButton("Start agent")
         self.stop_btn = QPushButton("Stop agent")
         self.install_btn = QPushButton("Start at login...")
-        self.install_btn.setToolTip("Install the systemd user service (no administrator rights needed)")
+        self.install_btn.setToolTip("Start the agent at each login: a systemd user service, or on Windows "
+                                    "a Run registry value of your user (no administrator rights needed)")
         for b in (self.start_btn, self.stop_btn, self.install_btn):
             row.addWidget(b)
         row.addStretch(1)
@@ -101,7 +102,7 @@ class AgentPage(Page):
             self._first_poll = False
         self.start_btn.setEnabled(st is None)
         self.stop_btn.setEnabled(st is not None)
-        self.install_btn.setEnabled(not ac.WINDOWS and not ac.unit_installed())
+        self.install_btn.setEnabled(not ac.unit_installed())
         if changed:
             self.status_changed.emit(st)
 
@@ -135,9 +136,10 @@ class AgentPage(Page):
 
     def stop_agent(self) -> None:
         if ac.unit_installed():
+            off = "wg-agent service uninstall" if ac.WINDOWS else "systemctl --user disable wg-agent"
             dialogs.info(self, "Background agent",
-                         "The agent stops now. Because it is a login service, it starts again at the "
-                         "next login. To turn that off: systemctl --user disable wg-agent")
+                         "The agent stops now. Because it starts at login, it starts again at the "
+                         f"next login. To turn that off: {off}")
         try:
             ac.stop()
         except ac.AgentError as e:
@@ -146,8 +148,8 @@ class AgentPage(Page):
 
     def install_service(self) -> None:
         if not dialogs.confirm(self, "Start at login",
-                               "Install wg-agent as a systemd user service? It starts now and at each "
-                               "login, and runs as your user (not as root)."):
+                               "Start wg-agent now and at each login? It runs as your user "
+                               "(no administrator or root rights)."):
             return
         try:
             msg = ac.install_service()

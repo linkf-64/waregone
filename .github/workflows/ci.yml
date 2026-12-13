@@ -125,3 +125,4 @@ jobs:
         run: |
           ./rust/target/release/wg scan rust/target/release/wg
           ./rust/target/release/wg scan rust/target/release/wg-agent
+          ./rust/target/release/wg scan rust/target/release/wg-agentw

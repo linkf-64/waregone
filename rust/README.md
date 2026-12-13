@@ -106,14 +106,21 @@ talks to it, starts it and shows its alerts. The dashboard shows "On (agent)".
 | `wg-agent alerts` | Show the last alerts |
 | `wg-agent stop` | Stop the agent |
 | `wg-agent config` | Show the settings (`$WAREGONE_HOME/agent.json`) |
-| `wg-agent service print` / `install` / `uninstall` | systemd **user** unit (`~/.config/systemd/user/wg-agent.service`) |
+| `wg-agent service print` / `install` / `uninstall` | Start at login: systemd **user** unit (`~/.config/systemd/user/wg-agent.service`), or on Windows the `Run` registry value of the user |
 
-`service install` writes the unit only. To start the agent at login:
+Linux: `service install` writes the unit only. To start the agent at login:
 
 ```bash
 systemctl --user daemon-reload
 systemctl --user enable --now wg-agent.service
 ```
+
+Windows: `service install` writes `HKCU\Software\Microsoft\Windows\CurrentVersion\Run`,
+value `WaregoneAgent` = `"<folder>\wg-agentw.exe" run`. No administrator rights are
+necessary. `wg-agentw.exe` is the same agent without a console window, so no window
+opens at login. It writes start errors to `$WAREGONE_HOME\wg-agentw.log`. The app button
+"Start at login..." runs `service install` and starts the agent. Windows does not restart
+the agent after a crash (systemd does).
 
 Settings in `agent.json`: `paths` (default: Documents, Desktop, Pictures, Music, Videos,
 Downloads), `response` (`alert`, `suspend`, `kill`), `canaries`, `scan`, `threshold`,
@@ -129,8 +136,7 @@ Windows named pipe: `$WG_AGENT_SOCKET`, else `\\.\pipe\waregone-agent-<USERNAME>
 agent makes the first pipe instance (`FILE_FLAG_FIRST_PIPE_INSTANCE`), so a second agent or
 another program cannot take the name. Remote clients are refused. The default pipe
 security applies: other users can open the pipe for read only, so they cannot send a
-request. `service install` is Linux-only; on Windows, start the agent from the app or with
-`wg-agent run`. The Windows tests run in CI on Windows and pass.
+request. The Windows tests run in CI on Windows and pass.
 
 One JSON object per line:
 
