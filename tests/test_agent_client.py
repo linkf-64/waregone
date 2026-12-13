@@ -201,7 +201,7 @@ def test_gui_quarantine_checkbox_saves_agent_config(fake, tmp_path, monkeypatch)
     page.shutdown()
 
 
-@pytest.mark.skipif(AGENT is None, reason="wg-agent not built")
+@pytest.mark.skipif(not AGENT.exists(), reason="wg-agent not built")
 def test_real_agent_quarantines_malware(tmp_path, monkeypatch):
     from waregone.quarantine import Quarantine
     from waregone.scanner import EICAR

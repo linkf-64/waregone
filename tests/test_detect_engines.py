@@ -2,6 +2,7 @@
 import json
 import os
 import socket
+import sys
 import struct
 import subprocess
 import threading
@@ -72,6 +73,7 @@ def test_clamav_requested_but_missing_warns(home, monkeypatch):
     assert s.clam is None and "ClamAV requested" in s.warnings[0]
 
 
+@pytest.mark.skipif(not hasattr(socket, "AF_UNIX") or sys.platform == "win32", reason="Unix sockets only")
 def test_clamd_socket_instream(home, tmp_path):
     sock_path = str(tmp_path / "clamd.sock")
     srv = socket.socket(socket.AF_UNIX, socket.SOCK_STREAM)
