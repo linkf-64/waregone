@@ -25,7 +25,9 @@ def _build_image(tmp_path):
         while len(img) % 512:
             img += b"\x00"
         offsets[name] = len(img)
-        img += data + os.urandom(1000)           # garbage after each file, like old disk data
+        # Garbage after each file, like old disk data. It starts with 0xFF: a random
+        # "\r" or "\n" right after "%%EOF" is part of the PDF for the carver (flaky test).
+        img += data + b"\xff" + os.urandom(999)
     p = tmp_path / "disk.img"
     p.write_bytes(bytes(img))
     return p, dict(pieces), offsets
