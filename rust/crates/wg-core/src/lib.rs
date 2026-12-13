@@ -14,6 +14,7 @@ pub mod heuristics;
 pub mod home;
 pub mod masquerade;
 pub mod ole;
+pub mod olevba;
 mod ordlookup;
 pub mod pe;
 pub mod quarantine;

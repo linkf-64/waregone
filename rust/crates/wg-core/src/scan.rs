@@ -8,12 +8,13 @@
 //! 5. Reduced points in text/source/skip files are capped below "suspicious"
 //!
 //! 6. Deep analysis: PE (`pe.rs`), ELF (`elf.rs`), ZIP/OOXML with the members
-//!    (`zip.rs`, `Worker::scan_zip`) and OLE files without macros (`ole.rs`), then file-name tricks, masquerade
-//!    (`masquerade.rs`) and anti-monitoring (`antimonitor.rs`)
+//!    (`zip.rs`, `Worker::scan_zip`) and OLE files (`ole.rs`, `olevba.rs`), then
+//!    file-name tricks, masquerade (`masquerade.rs`) and anti-monitoring
+//!    (`antimonitor.rs`)
 //!
-//! Not in Rust yet: the macro analysis of OLE files that can have macros (also as ZIP
-//! members), unusual PE files (see `pe.rs`), bzip2/LZMA ZIP members, the OLE macro check of OOXML files with a VBA
-//! project, ClamAV and VirusTotal. These files get `details.deep_analysis` =
+//! Not in Rust yet: unusual PE files (see `pe.rs`), some OLE files (see `olevba.rs`),
+//! bzip2/LZMA ZIP members, the macro check of OOXML files with a VBA project, ClamAV
+//! and VirusTotal. These files get `details.deep_analysis` =
 //! [`NOT_IN_RUST`], and the desktop app scans them with Python.
 
 use crate::allowlist::Allowlist;
@@ -567,8 +568,17 @@ impl Worker<'_> {
             } else if kind == Kind::Ole {
                 // Python: archives.ole_macro_hits. See ole.rs: no hits unless macros are possible.
                 if crate::ole::may_have_macros(data) {
-                    f.detail("deep_analysis", NOT_IN_RUST);
-                    self.fallback = true;
+                    match crate::olevba::macro_hits(data) {
+                        Some(hits) => {
+                            for (pts, why) in hits {
+                                f.add(pts, why);
+                            }
+                        }
+                        None => {
+                            f.detail("deep_analysis", NOT_IN_RUST);
+                            self.fallback = true;
+                        }
+                    }
                 }
             } else {
                 self.scan_zip(f, data, depth, budget);

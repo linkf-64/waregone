@@ -1,4 +1,5 @@
-//! OLE (Compound File) files: a proof that Python's macro check finds nothing.
+//! OLE (Compound File) files: a fast proof that Python's macro check finds nothing.
+//! Files that can have macros go to `olevba.rs`.
 //!
 //! Python runs `archives.ole_macro_hits`, which uses oletools 0.60.2 (`VBA_Parser`,
 //! olefile 0.47). That check gives hits only when `detect_vba_macros()` is true, and
@@ -33,7 +34,7 @@
 /// `Attribut\0`, the start of compressed VBA source code ("Attribute VB_Name").
 const ATTRIBUT: &[u8] = b"Attribut\x00";
 
-/// True if Python could find VBA macros in this OLE file (send it to Python).
+/// True if Python could find VBA macros in this OLE file (run `olevba.rs`).
 pub fn may_have_macros(data: &[u8]) -> bool {
     if data.len() < 512 {
         return true;

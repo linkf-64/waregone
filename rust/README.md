@@ -155,8 +155,8 @@ Settings > Scan engine: "Automatic" or "Python only". `waregone/rust_engine.py`:
 
 1. `wg scan --jsonl` scans all files on all CPUs.
 2. Files whose deep analysis is not in Rust yet (`details.deep_analysis` starts with
-   "not in the Rust scanner yet") are scanned again by Python: OLE files that can have
-   macros (see "OLE files"), unusual PE files (see "PE analysis"), and ZIP files with
+   "not in the Rust scanner yet") are scanned again by Python: some OLE files (see
+   "OLE files"), unusual PE files (see "PE analysis"), and ZIP files with
    such members, with bzip2/LZMA members or with a VBA macro project.
 3. ClamAV and VirusTotal (if on) run in Python on the `wg` results.
 
@@ -226,16 +226,29 @@ went to Python.
 ## OLE files
 
 Python checks OLE files (old Office files, MSI) with oletools: `archives.ole_macro_hits`.
-That check gives hits only when oletools finds VBA macros. `wg-core/src/ole.rs` does not
-parse the file. It proves that oletools cannot find macros: no storage named "VBA", no
-`Attribut\0` (the start of compressed VBA code, also split across two 64-byte sectors),
-no PowerPoint streams, no ZIP, XML or MHT data, and normal sector sizes. Then the result
-is "no hits", as in Python. Other OLE files go to Python, which does the macro analysis.
+That check gives hits only when oletools finds VBA macros.
 
-Test result: 4,800 OLE files (built with random streams, VBA projects, `Attribut\0` split
-across sectors that are not next to each other, and damaged copies) gave the same score,
-reasons and details in both. Python found macros in 1,475 of them, and Rust sent all of
-them to Python.
+1. `wg-core/src/ole.rs` is a fast first check. It does not parse the file. It proves
+   that oletools cannot find macros: no storage named "VBA", no `Attribut\0` (the start
+   of compressed VBA code, also split across two 64-byte sectors), no PowerPoint
+   streams, no ZIP, XML or MHT data, and normal sector sizes. Then the result is "no
+   hits", as in Python.
+2. Other OLE files go to `wg-core/src/olevba.rs`, a port of olevba 0.60.2 and olefile
+   0.47: the OLE parse with the olefile defect rules, the VBA project `dir` stream, the
+   module streams, compressed code in other streams, MS-OVBA decompression, the form
+   strings, and the keyword scanner (auto-run macros, suspicious keywords, URLs, IP
+   addresses, executable names, hex and base64 strings). Python's `re` rules for `\w`,
+   `\s` and case-insensitive matches are copied (`probe` in `olevba.rs`).
+
+These OLE files still go to Python: PowerPoint files, Excel files (the Excel 4.0 macro
+check uses plugin_biff), VBA projects with a code page other than 1252, very deep
+directory trees, and files that make the parse very large.
+
+Test result: 11,000 OLE files gave the same score, reasons and details in both. They
+were built with random streams, real VBA projects (a compressor written for the test,
+checked against olevba), forms, compressed code outside the project, `Attribut\0` split
+across sectors that are not next to each other, and damaged copies. About 8 % went to
+Python.
 
 ## Self-detection
 
@@ -247,9 +260,9 @@ is in `crates/wg-core/data/patterns.tsv`. It must stay the same as `SCRIPT_PATTE
 
 ## Differences from Python (today)
 
-- No macro analysis of OLE files and no deep analysis of unusual PE files yet (also as
-  ZIP members), no bzip2/LZMA ZIP members, and no OLE macro analysis of OOXML files. For these files,
-  Python can give a higher score.
+- No deep analysis of unusual PE files and some OLE files yet (also as ZIP members), no
+  bzip2/LZMA ZIP members, and no macro analysis of OOXML files with a VBA project. For
+  these files, Python can give a higher score.
   `details.deep_analysis` tells you when this applies.
 - No ClamAV and no VirusTotal.
 - A folder that cannot be read is reported as an `error` result. Python skips it silently.

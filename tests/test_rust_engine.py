@@ -373,9 +373,9 @@ def _ole(streams: dict[str, bytes]) -> bytes:
     for i, e in enumerate(entries):
         if e[1] == 2:
             starts[i] = sector
-            sector += len(e[3]) // 512
+            sector += (len(e[3]) + 511) // 512
     fat = [0xFFFFFFFD] + [free] * 127
-    chains = [(1, dir_sectors)] + [(starts[i], len(entries[i][3]) // 512) for i in starts]
+    chains = [(1, dir_sectors)] + [(starts[i], (len(entries[i][3]) + 511) // 512) for i in starts]
     for s, n in chains:
         for k in range(n):
             fat[s + k] = s + k + 1 if k + 1 < n else end
@@ -399,7 +399,8 @@ def _ole(streams: dict[str, bytes]) -> bytes:
     struct.pack_into("<109I", hdr, 76, 0, *([free] * 108))
     out = bytes(hdr) + b"".join(struct.pack("<I", x) for x in fat) + bytes(dirb).ljust(dir_sectors * 512, b"\0")
     for i in starts:
-        out += entries[i][3]
+        blob = entries[i][3]
+        out += blob.ljust((len(blob) + 511) // 512 * 512, b"\0")
     return out
 
 
@@ -418,11 +419,61 @@ def test_ole_files_without_macros_stay_in_rust(home, tmp_path):
     py = {Path(f.path).name: key(f)[2:] for f in sc.scan(data)}
     hy = rust_engine.HybridScan(wg=WG, scanner=sc)
     rs = {Path(f.path).name: key(f)[2:] for f in hy.run([data])}
-    assert hy.deep == 2
+    assert hy.deep == 1                                  # attr.xls: Excel files go to Python
     assert rs == py
     if archives_has_oletools():
         assert "Contains VBA macros" in py["vba.doc"][2]
         assert "Contains VBA macros" in py["attr.xls"][2]
+
+
+def _vba_raw(data: bytes) -> bytes:
+    """MS-OVBA container with one raw (uncompressed) 4096-byte chunk."""
+    import struct
+    return b"\x01" + struct.pack("<H", 0x3FFF) + data.ljust(4096, b"\0")
+
+
+def _vba_doc(code: str, codepage: int = 1252) -> bytes:
+    import struct
+
+    def rec(i, d):
+        return struct.pack("<HI", i, len(d)) + d
+    d = rec(1, struct.pack("<I", 1)) + rec(2, struct.pack("<I", 0x409)) + rec(0x14, struct.pack("<I", 0x409))
+    d += struct.pack("<HIH", 3, 2, codepage) + rec(4, b"VBAProject") + rec(5, b"") + rec(0x40, b"")
+    d += rec(6, b"") + rec(0x3D, b"") + rec(7, struct.pack("<I", 0)) + rec(8, struct.pack("<I", 0))
+    d += struct.pack("<HIIH", 9, 4, 1, 2) + rec(0x0C, b"") + rec(0x3C, b"")
+    d += struct.pack("<HIH", 0x0F, 2, 1) + struct.pack("<HIH", 0x13, 2, 0xFFFF)
+    d += rec(0x19, b"Module1") + rec(0x1A, b"Module1") + rec(0x32, "Module1".encode("utf-16le"))
+    d += rec(0x31, struct.pack("<I", 0)) + struct.pack("<HI", 0x21, 0) + struct.pack("<HI", 0x2B, 0)
+    d += struct.pack("<HI", 0x10, 0)
+    return _ole({"WordDocument": b"x", "Macros/PROJECT": b"Module=Module1\r\n",
+                 "Macros/VBA/_VBA_PROJECT": b"\xcc\x61", "Macros/VBA/dir": _vba_raw(d),
+                 "Macros/VBA/Module1": _vba_raw(code.encode("cp1252")),
+                 "Macros/UserForm1/f": b"\0", "Macros/UserForm1/o": b"\0\0Tahoma\0http://form.example.org/x\0"})
+
+
+@needs_wg
+def test_vba_macro_analysis_same_as_python(home, tmp_path):
+    """The olevba macro analysis (keywords, IOCs, hex/base64 strings, forms) runs in Rust."""
+    data = tmp_path / "vba"
+    data.mkdir()
+    code = ('Attribute VB_Name = "Module1"\r\nSub AutoOpen()\r\n'
+            'x = "68747470733a2f2f6576696c2e636f6d" & "cG93ZXJzaGVsbA=="\r\n'
+            'Shell StrReverse("exe.dmc"), vbHide\r\nEnd Sub\r\nSub Button1_Click() _\r\n'
+            '\r\nEnd Sub\r\n\xe9t\xe9 Could contain following functions: EXEC\r\n')
+    (data / "macro.doc").write_bytes(_vba_doc(code))
+    (data / "cp1251.doc").write_bytes(_vba_doc(code, 1251))
+    (data / "a.zip").write_bytes(_zip([("old.doc", _vba_doc("Sub Workbook_Open()\r\nEnd Sub\r\n"))]))
+    sc = Scanner()
+    py = {Path(f.path).name: key(f)[2:] for f in sc.scan(data)}
+    hy = rust_engine.HybridScan(wg=WG, scanner=sc)
+    rs = {Path(f.path).name: key(f)[2:] for f in hy.run([data])}
+    assert hy.deep == 1                                  # code page 1251 goes to Python
+    assert rs == py
+    if archives_has_oletools():
+        reasons = " | ".join(py["macro.doc"][2])
+        for want in ("Contains VBA macros", "Macro runs automatically: AutoOpen, Button1_Click",
+                     "Base64 Strings", "Hex Strings", "Shell", "Macro contains URL/IP/executable name"):
+            assert want in reasons, want
 
 
 def archives_has_oletools() -> bool:
