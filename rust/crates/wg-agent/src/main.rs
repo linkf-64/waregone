@@ -23,7 +23,7 @@ struct Cli {
 
 #[derive(Subcommand)]
 enum Cmd {
-    /// Run the agent in the foreground until SIGTERM or Ctrl+C
+    /// Run the agent in the foreground until SIGTERM, Ctrl+C or `wg-agent stop`
     Run(Overrides),
     /// Show whether the agent runs, what it watches, and the last alert
     Status {
@@ -184,6 +184,11 @@ fn cmd_config(o: Overrides) -> Result<u8, String> {
 
 fn cmd_service(action: &str) -> Result<u8, String> {
     use wg_agent::service::{systemd_unit, unit_path};
+    if cfg!(windows) && action != "print" {
+        return Err(
+            "start at login is not available on Windows yet: run `wg-agent run` instead".into(),
+        );
+    }
     let exe = std::env::current_exe().map_err(|e| e.to_string())?;
     let exe = std::fs::canonicalize(&exe).unwrap_or(exe);
     match action {
@@ -220,7 +225,6 @@ fn cmd_service(action: &str) -> Result<u8, String> {
     Ok(0)
 }
 
-#[cfg(unix)]
 fn cmd_run(o: Overrides) -> Result<u8, String> {
     use std::sync::atomic::{AtomicBool, Ordering};
     use std::sync::Arc;
@@ -238,7 +242,6 @@ fn cmd_run(o: Overrides) -> Result<u8, String> {
     Ok(0)
 }
 
-#[cfg(unix)]
 fn ask(req: serde_json::Value) -> Result<serde_json::Value, String> {
     let v = wg_agent::ipc::request(&wg_agent::ipc::socket_path(), &req)?;
     if v.get("ok").and_then(|b| b.as_bool()) != Some(true) {
@@ -251,7 +254,6 @@ fn ask(req: serde_json::Value) -> Result<serde_json::Value, String> {
     Ok(v)
 }
 
-#[cfg(unix)]
 fn cmd_status(json: bool) -> Result<u8, String> {
     let v = match ask(serde_json::json!({"cmd": "status"})) {
         Ok(v) => v,
@@ -307,7 +309,6 @@ fn cmd_status(json: bool) -> Result<u8, String> {
     Ok(0)
 }
 
-#[cfg(unix)]
 fn cmd_alerts(all: bool, after: u64, json: bool) -> Result<u8, String> {
     let v = ask(serde_json::json!({"cmd": "alerts", "after": after, "all": all, "limit": 1000}))?;
     if json {
@@ -331,30 +332,8 @@ fn cmd_alerts(all: bool, after: u64, json: bool) -> Result<u8, String> {
     Ok(0)
 }
 
-#[cfg(unix)]
 fn cmd_stop() -> Result<u8, String> {
     ask(serde_json::json!({"cmd": "stop"}))?;
     println!("The agent is stopping.");
     Ok(0)
-}
-
-#[cfg(not(unix))]
-fn unsupported() -> Result<u8, String> {
-    Err("wg-agent runs on Linux only for now. On Windows, use `wg guard`.".into())
-}
-#[cfg(not(unix))]
-fn cmd_run(_o: Overrides) -> Result<u8, String> {
-    unsupported()
-}
-#[cfg(not(unix))]
-fn cmd_status(_j: bool) -> Result<u8, String> {
-    unsupported()
-}
-#[cfg(not(unix))]
-fn cmd_alerts(_a: bool, _n: u64, _j: bool) -> Result<u8, String> {
-    unsupported()
-}
-#[cfg(not(unix))]
-fn cmd_stop() -> Result<u8, String> {
-    unsupported()
 }

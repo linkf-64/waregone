@@ -2862,6 +2862,7 @@ dependencies = [
  "tempfile",
  "wg-core",
  "wg-guard",
+ "windows-sys 0.61.2",
 ]
 
 [[package]]
