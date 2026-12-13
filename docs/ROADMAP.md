@@ -33,7 +33,7 @@ At about 8 hours each week:
 
 Total for Parts 1 to 4: about 10 to 12 weeks.
 
-Status on 2026-12-12:
+Status on 2026-12-13 (v0.6.0 and v0.7.0 tagged):
 
 | Part | Status |
 |---|---|

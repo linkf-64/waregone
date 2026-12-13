@@ -2840,7 +2840,7 @@ dependencies = [
 
 [[package]]
 name = "wg"
-version = "0.6.0-dev"
+version = "0.7.0"
 dependencies = [
  "clap",
  "ctrlc",
@@ -2852,7 +2852,7 @@ dependencies = [
 
 [[package]]
 name = "wg-agent"
-version = "0.6.0-dev"
+version = "0.7.0"
 dependencies = [
  "clap",
  "ctrlc",
@@ -2867,7 +2867,7 @@ dependencies = [
 
 [[package]]
 name = "wg-core"
-version = "0.6.0-dev"
+version = "0.7.0"
 dependencies = [
  "flate2",
  "libc",
@@ -2883,7 +2883,7 @@ dependencies = [
 
 [[package]]
 name = "wg-guard"
-version = "0.6.0-dev"
+version = "0.7.0"
 dependencies = [
  "libc",
  "notify",
