@@ -14,9 +14,17 @@ import pytest
 
 from waregone import agent_client as ac
 
-pytestmark = pytest.mark.skipif(not ac.supported(), reason="Unix sockets only")
+pytestmark = pytest.mark.skipif(not ac.supported(), reason="no local IPC on this system")
+unix_only = pytest.mark.skipif(sys.platform == "win32", reason="the fake agent uses a Unix socket")
 ROOT = Path(__file__).resolve().parent.parent
-AGENT = ROOT / "rust" / "target" / "release" / "wg-agent"
+AGENT = ROOT / "rust" / "target" / "release" / ("wg-agent.exe" if sys.platform == "win32" else "wg-agent")
+
+
+def endpoint(tmp_path: Path) -> str:
+    """A private agent endpoint for one test: a socket file, or a named pipe on Windows."""
+    if sys.platform == "win32":
+        return rf"\\.\pipe\wg-agent-pytest-{os.getpid()}-{time.monotonic_ns()}"
+    return str(tmp_path / "s" / "a.sock")
 
 
 class FakeAgent:
@@ -65,6 +73,8 @@ class FakeAgent:
 
 @pytest.fixture
 def fake(tmp_path, monkeypatch):
+    if sys.platform == "win32":
+        pytest.skip("the fake agent uses a Unix socket")
     p = tmp_path / "agent.sock"
     monkeypatch.setenv("WG_AGENT_SOCKET", str(p))
     a = FakeAgent(p)
@@ -72,6 +82,7 @@ def fake(tmp_path, monkeypatch):
     a.close()
 
 
+@unix_only
 def test_socket_path_rules(monkeypatch, tmp_path):
     monkeypatch.delenv("WG_AGENT_SOCKET", raising=False)
     monkeypatch.setenv("XDG_RUNTIME_DIR", str(tmp_path))
@@ -81,8 +92,18 @@ def test_socket_path_rules(monkeypatch, tmp_path):
     assert ac.socket_path() == tmp_path / "h" / "run" / "agent.sock"
 
 
+def test_socket_path_rules_windows(monkeypatch):
+    monkeypatch.setattr(ac, "WINDOWS", True)
+    monkeypatch.delenv("WG_AGENT_SOCKET", raising=False)
+    monkeypatch.setenv("USERNAME", "Jo Smith/x")
+    assert str(ac.socket_path()) == r"\\.\pipe\waregone-agent-JoSmithx"
+    assert not ac.unit_installed()
+    with pytest.raises(ac.AgentError, match="not available on Windows"):
+        ac.install_service()
+
+
 def test_not_running(tmp_path, monkeypatch):
-    monkeypatch.setenv("WG_AGENT_SOCKET", str(tmp_path / "none.sock"))
+    monkeypatch.setenv("WG_AGENT_SOCKET", endpoint(tmp_path))
     assert ac.status() is None
     with pytest.raises(ac.AgentError, match="not running"):
         ac.alerts()
@@ -146,7 +167,7 @@ def test_main_window_has_agent_page(fake, tmp_path, monkeypatch):
 
 @pytest.mark.skipif(not AGENT.exists(), reason="wg-agent not built (cd rust && cargo build --release)")
 def test_real_agent_end_to_end(tmp_path):
-    env = dict(os.environ, WAREGONE_HOME=str(tmp_path / "home"), WG_AGENT_SOCKET=str(tmp_path / "s" / "a.sock"))
+    env = dict(os.environ, WAREGONE_HOME=str(tmp_path / "home"), WG_AGENT_SOCKET=endpoint(tmp_path))
     docs = tmp_path / "docs"
     docs.mkdir()
     proc = subprocess.Popen([str(AGENT), "run", "--quiet", "--no-scan", "--path", str(docs)], env=env,
@@ -209,7 +230,7 @@ def test_real_agent_quarantines_malware(tmp_path, monkeypatch):
     monkeypatch.setenv("WAREGONE_HOME", str(home))
     vault = tmp_path / "vault"
     ac.save_config(quarantine=True, vault=str(vault))
-    env = dict(os.environ, WAREGONE_HOME=str(home), WG_AGENT_SOCKET=str(tmp_path / "s" / "a.sock"))
+    env = dict(os.environ, WAREGONE_HOME=str(home), WG_AGENT_SOCKET=endpoint(tmp_path))
     docs = tmp_path / "docs"
     docs.mkdir()
     proc = subprocess.Popen([str(AGENT), "run", "--quiet", "--no-canaries", "--path", str(docs)], env=env,

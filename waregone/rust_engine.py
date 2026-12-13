@@ -14,6 +14,7 @@ from __future__ import annotations
 import json
 import os
 import shutil
+import sys
 import subprocess
 import tempfile
 from pathlib import Path
@@ -28,6 +29,8 @@ NOT_IN_RUST = "not in the Rust scanner yet"
 
 def find_rust_binary(name: str) -> Path | None:
     """A Rust program of this project: the repository build, ~/.local/bin, or PATH."""
+    if sys.platform == "win32" and not name.endswith(".exe"):
+        name += ".exe"
     root = Path(__file__).resolve().parent.parent
     for c in (root / "rust" / "target" / "release" / name, Path.home() / ".local" / "bin" / name):
         if c.is_file() and os.access(c, os.X_OK):

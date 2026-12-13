@@ -62,7 +62,7 @@ class AgentPage(Page):
         self.install_btn.clicked.connect(self.install_service)
         self.quarantine_cb.toggled.connect(self.set_quarantine)
         if not ac.supported():
-            self.state.setText("The background agent runs on Linux only for now.")
+            self.state.setText("The background agent is not supported on this system.")
             for b in (self.start_btn, self.stop_btn, self.install_btn, self.quarantine_cb):
                 b.setEnabled(False)
             return
@@ -101,7 +101,7 @@ class AgentPage(Page):
             self._first_poll = False
         self.start_btn.setEnabled(st is None)
         self.stop_btn.setEnabled(st is not None)
-        self.install_btn.setEnabled(not ac.unit_installed())
+        self.install_btn.setEnabled(not ac.WINDOWS and not ac.unit_installed())
         if changed:
             self.status_changed.emit(st)
 

@@ -1,17 +1,22 @@
 """Client for the Rust background agent (`wg-agent`). No Qt, no extra packages.
 
-The agent answers one JSON line per request on a Unix socket:
-``$WG_AGENT_SOCKET``, else ``$XDG_RUNTIME_DIR/waregone/agent.sock``, else
-``$WAREGONE_HOME/run/agent.sock`` (the same rules as `rust/crates/wg-agent/src/ipc.rs`).
+The agent answers one JSON line per request. The endpoint follows the same rules as
+`rust/crates/wg-agent/src/ipc.rs`:
+
+* Linux: a Unix socket, ``$WG_AGENT_SOCKET``, else ``$XDG_RUNTIME_DIR/waregone/agent.sock``,
+  else ``$WAREGONE_HOME/run/agent.sock``.
+* Windows: a named pipe, ``$WG_AGENT_SOCKET``, else ``\\\\.\\pipe\\waregone-agent-<USERNAME>``.
 """
 from __future__ import annotations
 
 import json
 import os
+import re
 import shutil
 import socket
 import subprocess
 import sys
+import time
 from pathlib import Path
 
 UNIT = "wg-agent.service"
@@ -49,9 +54,17 @@ def save_config(**updates) -> None:
     path.write_text(json.dumps(data, indent=2) + "\n")
 
 
+WINDOWS = sys.platform == "win32"
+PIPE_BUSY = 231  # ERROR_PIPE_BUSY: all pipe instances are in use; try again
+MAX_RESPONSE = 16 << 20
+
+
 def socket_path() -> Path:
     if os.environ.get("WG_AGENT_SOCKET"):
         return Path(os.environ["WG_AGENT_SOCKET"])
+    if WINDOWS:
+        user = re.sub(r"[^A-Za-z0-9._-]", "", os.environ.get("USERNAME", ""))
+        return Path(rf"\\.\pipe\waregone-agent-{user}")
     run = os.environ.get("XDG_RUNTIME_DIR")
     if run:
         return Path(run) / "waregone" / "agent.sock"
@@ -59,27 +72,57 @@ def socket_path() -> Path:
 
 
 def supported() -> bool:
-    return hasattr(socket, "AF_UNIX") and sys.platform != "win32"
+    return WINDOWS or hasattr(socket, "AF_UNIX")
+
+
+def _ask_socket(p: str, line: bytes, timeout: float) -> bytes:
+    with socket.socket(socket.AF_UNIX, socket.SOCK_STREAM) as s:
+        s.settimeout(timeout)
+        s.connect(p)
+        s.sendall(line)
+        buf = b""
+        while not buf.endswith(b"\n"):
+            chunk = s.recv(65536)
+            if not chunk:
+                break
+            buf += chunk
+            if len(buf) > MAX_RESPONSE:
+                raise AgentError("response too large")
+        return buf
+
+
+def _ask_pipe(p: str, line: bytes, timeout: float) -> bytes:
+    """One request on a Windows named pipe. A busy pipe is tried again until ``timeout``."""
+    end = time.monotonic() + timeout
+    while True:
+        try:
+            f = open(p, "r+b", buffering=0)
+            break
+        except OSError as e:
+            if getattr(e, "winerror", None) != PIPE_BUSY or time.monotonic() > end:
+                raise
+            time.sleep(0.05)
+    with f:
+        f.write(line)
+        buf = b""
+        while not buf.endswith(b"\n"):
+            chunk = f.read(65536)
+            if not chunk:
+                break
+            buf += chunk
+            if len(buf) > MAX_RESPONSE:
+                raise AgentError("response too large")
+        return buf
 
 
 def request(req: dict, path: Path | None = None, timeout: float = 3.0) -> dict:
     """Send one request; return the response. Raises AgentError."""
     if not supported():
-        raise AgentError("the background agent runs on Linux only for now")
+        raise AgentError("the background agent is not supported on this system")
     p = str(path or socket_path())
+    line = (json.dumps(req) + "\n").encode()
     try:
-        with socket.socket(socket.AF_UNIX, socket.SOCK_STREAM) as s:
-            s.settimeout(timeout)
-            s.connect(p)
-            s.sendall((json.dumps(req) + "\n").encode())
-            buf = b""
-            while not buf.endswith(b"\n"):
-                chunk = s.recv(65536)
-                if not chunk:
-                    break
-                buf += chunk
-                if len(buf) > 16 << 20:
-                    raise AgentError("response too large")
+        buf = (_ask_pipe if WINDOWS else _ask_socket)(p, line, timeout)
     except OSError as e:
         raise AgentError(f"the agent is not running ({e.strerror or e})") from None
     try:
@@ -116,6 +159,8 @@ def find_binary() -> Path | None:
 
 
 def unit_installed() -> bool:
+    if WINDOWS:
+        return False
     base = Path(os.environ.get("XDG_CONFIG_HOME") or Path.home() / ".config")
     return (base / "systemd" / "user" / UNIT).is_file()
 
@@ -134,13 +179,20 @@ def start() -> str:
     exe = find_binary()
     if exe is None:
         raise AgentError("wg-agent was not found. Build it: cd rust && cargo build --release")
-    subprocess.Popen([str(exe), "run", "--quiet"], stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL,
-                     stderr=subprocess.DEVNULL, start_new_session=True)
+    if WINDOWS:
+        flags = subprocess.DETACHED_PROCESS | subprocess.CREATE_NEW_PROCESS_GROUP
+        subprocess.Popen([str(exe), "run", "--quiet"], stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL,
+                         stderr=subprocess.DEVNULL, creationflags=flags)
+    else:
+        subprocess.Popen([str(exe), "run", "--quiet"], stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL,
+                         stderr=subprocess.DEVNULL, start_new_session=True)
     return f"started {exe}"
 
 
 def install_service() -> str:
     """Write the systemd user unit and enable it (start now and at each login)."""
+    if WINDOWS:
+        raise AgentError("Start at login is not available on Windows yet. Use Start.")
     exe = find_binary()
     if exe is None:
         raise AgentError("wg-agent was not found. Build it: cd rust && cargo build --release")
