@@ -1,6 +1,9 @@
 """EtwSensor and SysmonSensor lifecycle with fake Win32 layers, and end-to-end analysis."""
+import sys
 import threading
 import time
+
+import pytest
 
 from waregone import sensor as S
 from waregone.sensor import windows_etw as E
@@ -83,6 +86,7 @@ def wait_for(cond, t=3.0):
     return False
 
 
+@pytest.mark.skipif(sys.platform == "win32", reason="checks the result off Windows")
 def test_available_on_linux_never_raises():
     ok, why = E.EtwSensor.available()
     assert ok is False and "Windows" in why

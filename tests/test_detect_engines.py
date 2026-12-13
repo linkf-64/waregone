@@ -43,7 +43,7 @@ def test_clamdscan_found(home, tmp_path, monkeypatch):
     eng = ClamAV("clamdscan", "/usr/bin/clamdscan")
     f = Scanner(clamav=eng).scan_file(sample(tmp_path))
     assert f.engine_hits["clamav"] == ["Eicar-Signature"]
-    assert f.verdict == "malicious" and "--fdpass" in calls[0]
+    assert f.verdict == "malicious" and ("--fdpass" in calls[0]) == (sys.platform != "win32")
 
 
 def test_clamscan_clean_and_error(home, tmp_path, monkeypatch):

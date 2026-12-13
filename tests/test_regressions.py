@@ -19,7 +19,7 @@ def test_bug1_sources_have_no_backslash_in_fstring_expressions():
     # oldest feature level we can: ast.parse(feature_version=(3, 10)).
     import ast
     for p in (ROOT / "waregone").rglob("*.py"):
-        ast.parse(p.read_text(), filename=str(p), feature_version=(3, 10))
+        ast.parse(p.read_text(encoding="utf-8"), filename=str(p), feature_version=(3, 10))
         for node in ast.walk(ast.parse(p.read_text())):
             if isinstance(node, ast.FormattedValue):
                 seg = ast.get_source_segment(p.read_text(), node.value) or ""

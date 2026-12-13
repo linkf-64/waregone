@@ -258,6 +258,7 @@ class SysmonSensor(KernelSensor):
     """Sysmon event log reader. Options: api (fake for tests), channel."""
 
     name = "sysmon"
+    platform = "windows"
 
     def __init__(self, **options) -> None:
         super().__init__(**options)

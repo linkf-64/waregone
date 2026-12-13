@@ -21,6 +21,7 @@ class HelperSensor(KernelSensor):
     """Sensor that runs `cmd` (default: the elevated `waregone sensor` command)."""
 
     name = "helper"
+    platform = "linux"
 
     def __init__(self, cmd: list[str] | None = None, **options) -> None:
         super().__init__(**options)

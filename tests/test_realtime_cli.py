@@ -12,6 +12,7 @@ import pytest
 from waregone import cli
 
 
+@pytest.mark.skipif(sys.platform == "win32", reason="systemd quoting of Windows paths")
 def test_print_service_systemd(capsys, tmp_path):
     rc = cli.main(["watch", "--print-service", "--service-format", "systemd", str(tmp_path),
                    "--response", "suspend", "--no-canaries"])
@@ -48,21 +49,30 @@ def test_watch_end_to_end_logs_events(tmp_path):
     env = dict(os.environ, WAREGONE_HOME=str(home), PYTHONUNBUFFERED="1")
     proc = subprocess.Popen([sys.executable, "-m", "waregone", "watch", str(watch), "--no-canaries"],
                             env=env, stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True)
+    log = home / "events.log"
     try:
         time.sleep(1.5)  # start-up
-        log = home / "events.log"
-        end = time.time() + 15
-        (watch / "x.bin").write_bytes(EICAR)
+        # The start-up time varies (slow on Windows runners): drop a new file each 2 s
+        # until the watcher reports one.
+        end = time.time() + 30
+        n = 0
         while time.time() < end and not log.exists():
+            if n * 2 <= 30 - (end - time.time()):
+                (watch / f"x{n}.bin").write_bytes(EICAR)
+                n += 1
             time.sleep(0.1)
-        assert log.exists(), "events.log was not written"
-        line = json.loads(log.read_text().splitlines()[0])
-        assert line["kind"] == "malware" and line["action"] == "alerted"
     finally:
-        proc.send_signal(signal.SIGINT)
+        if sys.platform == "win32":
+            proc.terminate()                 # no SIGINT for a child on Windows
+        else:
+            proc.send_signal(signal.SIGINT)
         try:
             out, _ = proc.communicate(timeout=10)
         except subprocess.TimeoutExpired:
             proc.kill()
             out, _ = proc.communicate()
-    assert proc.returncode == 0, out
+    assert log.exists(), f"events.log was not written:\n{out}"
+    line = json.loads(log.read_text().splitlines()[0])
+    assert line["kind"] == "malware" and line["action"] == "alerted"
+    if sys.platform != "win32":
+        assert proc.returncode == 0, out

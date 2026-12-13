@@ -1,5 +1,6 @@
 import os
 import random
+from pathlib import Path
 
 import pytest
 
@@ -97,7 +98,7 @@ def test_keystream_length_limit(tmp_path):
     d.mkdir()
     (d / "a.pdf.locked").write_bytes(_xor(b"%PDF-1.5 " + b"y" * 400, ks))   # longer than ks
     (d / "b.pdf.locked").write_bytes(os.urandom(300))                       # another key
-    res = {r["file"].split("/")[-1]: r for r in breakers.decrypt_files(cand, d, tmp_path / "out", ".locked")}
+    res = {Path(r["file"]).name: r for r in breakers.decrypt_files(cand, d, tmp_path / "out", ".locked")}
     assert res["a.pdf.locked"]["status"] == "partial"
     assert res["b.pdf.locked"]["status"] == "mismatch" and res["b.pdf.locked"]["output"] is None
     assert (tmp_path / "out" / "a.pdf.partial").stat().st_size == 100

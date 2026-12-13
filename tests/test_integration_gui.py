@@ -124,6 +124,7 @@ def test_gui_live_sensor_with_fake_backend(window, monkeypatch):
 
     class Fake(KernelSensor):
         name = "fake"
+        platform = "linux"           # the test events are Linux paths
 
         @classmethod
         def available(cls):

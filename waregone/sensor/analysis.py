@@ -29,6 +29,9 @@ MAX_TRACKED = 20000
 
 
 def _pid_alive(pid: int) -> bool:
+    if os.name == "nt":
+        # os.kill(pid, 0) stops the process on Windows. The /proc check is Linux-only.
+        return False
     try:
         os.kill(pid, 0)
         return True
@@ -159,6 +162,9 @@ class AnalyzingSensor(KernelSensor):
         super().__init__()
         self.inner = inner
         self.name = inner.name
+        self.platform = inner.platform
+        if inner.platform:
+            analyzer_options.setdefault("platform", inner.platform)
         self.analyzer_options = analyzer_options
         self.analyzer: Analyzer | None = None
 

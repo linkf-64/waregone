@@ -1,6 +1,7 @@
 """Tests for `waregone selftest` (runs on Linux in CI; Windows-only checks must SKIP)."""
 import json
 import os
+import sys
 import tempfile
 from pathlib import Path
 
@@ -32,8 +33,9 @@ def test_report_and_cleanup(tmp_path, monkeypatch):
     assert by["quarantine_restore"]["status"] == "PASS"
     assert by["unicode_paths"]["status"] == "PASS"
     assert by["service_text"]["status"] == "PASS"
-    assert by["long_path"]["status"] == "SKIP" and by["kernel_windows"]["status"] == "SKIP"
-    assert by["decoy_probe"]["status"] == "SKIP"
+    if sys.platform != "win32":
+        assert by["long_path"]["status"] == "SKIP" and by["kernel_windows"]["status"] == "SKIP"
+        assert by["decoy_probe"]["status"] == "SKIP"
     assert rep["summary"]["FAIL"] == 0 and rep["cleanup"] == "ok"
     assert not list(tmp_path.glob("waregone-selftest-*"))
     assert os.environ.get("WAREGONE_HOME") == before

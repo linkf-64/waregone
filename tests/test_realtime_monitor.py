@@ -167,7 +167,9 @@ def test_canary_created_touched_and_removed(watch):
         assert canaries[0].read_bytes()[:2] == b"PK" and canaries[1].read_bytes()[:4] == b"%PDF"
         time.sleep(0.3)
         assert "canary_touched" not in col.kinds()  # our own creation is not a touch
-        canaries[0].write_bytes(os.urandom(100))
+        # "r+b": Windows refuses "wb" (CREATE_ALWAYS) on a hidden file.
+        with open(canaries[0], "r+b") as f:
+            f.write(os.urandom(100))
         ev = col.wait("canary_touched")
         assert ev.path.endswith(CANARY_NAMES[0]) and ev.action == "alerted"
         canaries[1].unlink()

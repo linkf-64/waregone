@@ -170,7 +170,7 @@ def test_end_to_end_analysis(fake):
 
 def patch_env(monkeypatch, linux=True, root=True, tool=True, btf=True):
     monkeypatch.setattr(L.sys, "platform", "linux" if linux else "win32")
-    monkeypatch.setattr(L.os, "geteuid", lambda: 0 if root else 1000)
+    monkeypatch.setattr(L.os, "geteuid", lambda: 0 if root else 1000, raising=False)
     monkeypatch.setattr(L.shutil, "which", lambda n: "/usr/bin/bpftrace" if tool else None)
     monkeypatch.setattr(L.os.path, "exists", lambda p: btf if "btf" in p else True)
 

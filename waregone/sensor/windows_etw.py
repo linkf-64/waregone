@@ -338,6 +338,7 @@ class EtwApi:
 
 # ---------------------------------------------------------------- sensor
 class EtwSensor(KernelSensor):
+    platform = "windows"
     """Real-time ETW consumer. Options: api (fake for tests), session_name, image_loads (bool),
     device_map (DeviceMap or None), correlate (bool, default True)."""
 

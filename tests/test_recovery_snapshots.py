@@ -1,5 +1,6 @@
 import json
 import os
+from pathlib import Path
 
 import pytest
 
@@ -141,7 +142,7 @@ def test_timeshift_rsync_layout(monkeypatch, fake_run, tmp_path):
     (base / "f.txt").write_text("old")
     snaps = sn._list_timeshift(tmp_path, [])
     assert len(snaps) == 1 and snaps[0].created == "2024-03-05T10:20:30"
-    assert snaps[0].root.endswith("2024-03-05_10-20-30/localhost")
+    assert Path(snaps[0].root).parts[-2:] == ("2024-03-05_10-20-30", "localhost")
     out = sn.restore_from_snapshot(snaps[0], __import__("pathlib").Path("home/f.txt"), tmp_path / "o")
     assert out[0].read_text() == "old"
 

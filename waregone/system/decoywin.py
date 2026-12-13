@@ -339,8 +339,6 @@ class DecoyWindows:
 # --------------------------------------------------------------------------------------
 
 def _linux_display_check() -> tuple[bool, str]:
-    if sys.platform == "win32":
-        return True, ""
     if not os.environ.get("DISPLAY"):
         wl = os.environ.get("WAYLAND_DISPLAY")
         return False, ("Wayland without XWayland: no X11 display for decoy windows" if wl

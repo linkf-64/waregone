@@ -410,6 +410,7 @@ _FLOOD_CLASS = {"process_start": "proc", "process_exit": "proc", "module_unload"
 # --------------------------------------------------------------------------------------
 
 class _EbpfSensor(KernelSensor):
+    platform = "linux"
     def __init__(self, **options) -> None:
         super().__init__(**options)
         self.proc = options.get("proc") or ProcReader()

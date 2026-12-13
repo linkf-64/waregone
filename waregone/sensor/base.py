@@ -18,6 +18,8 @@ class KernelSensor:
     """
 
     name = "base"
+    #: The system whose events the backend reports ("linux" or "windows"). None: this host.
+    platform: str | None = None
 
     def __init__(self, **options) -> None:
         self.options = options

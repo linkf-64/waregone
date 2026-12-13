@@ -12,6 +12,7 @@ from waregone.sensor.events import SensorEvent
 
 class FakeSensor(KernelSensor):
     name = "fake"
+    platform = "linux"           # the test events are Linux paths
 
     def __init__(self, events=(), **kw):
         super().__init__(**kw)
