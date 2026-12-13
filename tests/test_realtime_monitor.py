@@ -61,6 +61,14 @@ def make_monitor(paths, col, **kw):
     return Monitor(paths, col, **kw)
 
 
+def start(m):
+    """Start the monitor. On Windows the watchdog observer is ready a short time after
+    start() returns; changes in that time are lost (seen as a flaky CI test)."""
+    m.start()
+    if sys.platform == "win32":
+        time.sleep(0.5)
+
+
 @pytest.fixture
 def watch(tmp_path):
     d = tmp_path / "watch"
@@ -71,7 +79,7 @@ def watch(tmp_path):
 def test_malware_drop_detected(watch):
     col = Collector()
     m = make_monitor([watch], col)
-    m.start()
+    start(m)
     try:
         assert m.running
         (watch / "dropper.bin").write_bytes(EICAR)
@@ -87,7 +95,7 @@ def test_quarantine_works(watch, tmp_path):
     col = Collector()
     q = Quarantine(tmp_path / "vault")
     m = make_monitor([watch], col, quarantine=q)
-    m.start()
+    start(m)
     try:
         (watch / "dropper.bin").write_bytes(EICAR)
         ev = col.wait("malware")
@@ -112,7 +120,7 @@ def test_encryption_simulator_triggers(watch):
         (watch / f"doc{i}.docx").write_bytes(b"PK\x03\x04" + b"word " * 2000)
     col = Collector()
     m = make_monitor([watch], col)
-    m.start()
+    start(m)
     try:
         _simulate_encryption(watch)
         ev = col.wait("mass_encryption")
@@ -126,7 +134,7 @@ def test_rename_simulator_triggers(watch):
         (watch / f"doc{i}.docx").write_bytes(b"PK\x03\x04" + b"word " * 2000)
     col = Collector()
     m = make_monitor([watch], col)
-    m.start()
+    start(m)
     try:
         _simulate_encryption(watch, rename_ext=".wgtest")
         ev = col.wait("mass_encryption")
@@ -140,7 +148,7 @@ def test_normal_edits_do_not_trigger(watch):
         (watch / f"note{i}.txt").write_text("first draft\n" * 100)
     col = Collector()
     m = make_monitor([watch], col)
-    m.start()
+    start(m)
     try:
         for i in range(40):
             (watch / f"note{i}.txt").write_text("second draft, more text\n" * 200)
@@ -159,7 +167,7 @@ def test_normal_edits_do_not_trigger(watch):
 def test_canary_created_touched_and_removed(watch):
     col = Collector()
     m = make_monitor([watch], col, canaries=True)
-    m.start()
+    start(m)
     canaries = [watch / n for n in CANARY_NAMES]
     try:
         assert all(c.exists() for c in canaries)
@@ -185,7 +193,7 @@ def test_canary_created_touched_and_removed(watch):
 def test_canary_rename_detected(watch):
     col = Collector()
     m = make_monitor([watch], col, canaries=True)
-    m.start()
+    start(m)
     try:
         c = watch / CANARY_NAMES[1]
         c.rename(watch / (CANARY_NAMES[1] + ".locked"))
@@ -200,7 +208,7 @@ def test_canary_rename_detected(watch):
 def test_canary_cleanup_stale_from_crash(watch, tmp_path):
     col = Collector()
     m = make_monitor([watch], col, canaries=True)
-    m.start()
+    start(m)
     # simulate a crash: the monitor's process died without cleanup
     manifest = tmp_path / "home" / "canaries.json"
     data = json.loads(manifest.read_text())
@@ -262,7 +270,7 @@ def test_suspend_harmless_child_that_writes(tmp_path):
         while not (ctl / "ready").exists() and time.time() < end:
             time.sleep(0.05)
         assert (ctl / "ready").exists()
-        m.start()
+        start(m)
         ev = col.wait("mass_encryption", timeout=15)
         assert ev.pid == child.pid, ev.detail
         assert ev.action == "process_suspended"
