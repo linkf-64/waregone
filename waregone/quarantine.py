@@ -43,12 +43,12 @@ class Quarantine:
 
     def list(self):
         for m in sorted(self.vault.glob("*.json")):
-            yield json.loads(m.read_text())
+            yield json.loads(m.read_bytes())
 
     def restore(self, qid: str, dest: Path | None = None) -> Path:
         if not self.exists(qid):
             raise KeyError(f"no quarantined item with ID {qid}")
-        meta = json.loads((self.vault / f"{qid}.json").read_text())
+        meta = json.loads((self.vault / f"{qid}.json").read_bytes())
         dest = Path(dest or meta["original_path"])
         if dest.exists():
             raise FileExistsError(dest)

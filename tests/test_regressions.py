@@ -19,10 +19,11 @@ def test_bug1_sources_have_no_backslash_in_fstring_expressions():
     # oldest feature level we can: ast.parse(feature_version=(3, 10)).
     import ast
     for p in (ROOT / "waregone").rglob("*.py"):
-        ast.parse(p.read_text(encoding="utf-8"), filename=str(p), feature_version=(3, 10))
-        for node in ast.walk(ast.parse(p.read_text())):
+        src = p.read_text(encoding="utf-8")
+        ast.parse(src, filename=str(p), feature_version=(3, 10))
+        for node in ast.walk(ast.parse(src)):
             if isinstance(node, ast.FormattedValue):
-                seg = ast.get_source_segment(p.read_text(), node.value) or ""
+                seg = ast.get_source_segment(src, node.value) or ""
                 assert "\\" not in seg, f"backslash in f-string expression in {p}"
 
 
@@ -119,3 +120,20 @@ def test_non_editable_install_ships_signatures(tmp_path):
     names = zipfile.ZipFile(next(whl.glob("*.whl"))).namelist()
     assert "waregone/signatures/rules/basic.yar" in names
     assert "waregone/signatures/hashes.txt" in names
+
+
+def test_bug_vault_metadata_from_rust_is_utf8(tmp_path):
+    # wg (serde_json) writes raw UTF-8. On Windows, read_text() used cp1252 and broke
+    # non-ASCII paths. The app must read the metadata as UTF-8 on every system.
+    import json
+    vault = tmp_path / "vault"
+    vault.mkdir()
+    meta = {"id": "0123456789ab", "original_path": str(tmp_path / "Rechnung_März_✓.pdf"),
+            "sha256": "", "reasons": ["test"], "quarantined_at": "2026-12-13T00:00:00"}
+    (vault / "0123456789ab.json").write_bytes(json.dumps(meta, ensure_ascii=False).encode("utf-8"))
+    (vault / "0123456789ab.bin").write_bytes(bytes(b ^ 0xA5 for b in b"data"))
+    q = Quarantine(vault)
+    items = list(q.list())
+    assert items[0]["original_path"] == meta["original_path"]
+    dest = q.restore("0123456789ab")
+    assert dest.name == "Rechnung_März_✓.pdf" and dest.read_bytes() == b"data"

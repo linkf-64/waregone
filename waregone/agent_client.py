@@ -39,7 +39,7 @@ def config_path() -> Path:
 def load_config() -> dict:
     """The agent settings. Missing keys use the agent defaults; a broken file gives {}."""
     try:
-        data = json.loads(config_path().read_text())
+        data = json.loads(config_path().read_bytes())
     except (OSError, ValueError):
         return {}
     return data if isinstance(data, dict) else {}
