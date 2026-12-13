@@ -428,7 +428,8 @@ mod tests {
         let mut got = Vec::new();
         for _ in 0..50 {
             got = find_open_file_holders(&f, &[d.path().to_string_lossy().into_owned()]);
-            if got.iter().any(|s| s.pid == pid) {
+            // The fd opens while the process is still `sh`; wait for the `exec sleep`.
+            if got.iter().any(|s| s.pid == pid && s.name == "sleep") {
                 break;
             }
             std::thread::sleep(Duration::from_millis(50));
