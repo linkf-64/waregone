@@ -39,7 +39,7 @@ Status on 2026-12-13 (v0.6.0 and v0.7.0 tagged):
 |---|---|
 | 1 | Done (`wg hash`, `wg scan`) |
 | 2 | Done (`wg guard`, `fake-ransom`) |
-| 3 | YARA, ELF, ZIP/OOXML and PE analysis done. The app scans with `wg` (Python does OLE and unusual PE files). CI on GitHub: Linux and Windows, all jobs green and blocking |
+| 3 | YARA, ELF, ZIP/OOXML and PE analysis done, and OLE files without macros. The app scans with `wg` (Python does the macro analysis and unusual PE files). CI on GitHub: Linux and Windows, all jobs green and blocking |
 | 4 | `wg-agent`, systemd user unit, the app page and quarantine done. The agent and the app also run on Windows (named pipe, start at login with the per-user Run key) |
 
 ## Safety

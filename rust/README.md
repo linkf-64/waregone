@@ -155,9 +155,9 @@ Settings > Scan engine: "Automatic" or "Python only". `waregone/rust_engine.py`:
 
 1. `wg scan --jsonl` scans all files on all CPUs.
 2. Files whose deep analysis is not in Rust yet (`details.deep_analysis` starts with
-   "not in the Rust scanner yet") are scanned again by Python: OLE files, unusual PE
-   files (see "PE analysis"), and ZIP files with such members, with bzip2/LZMA members
-   or with a VBA macro project.
+   "not in the Rust scanner yet") are scanned again by Python: OLE files that can have
+   macros (see "OLE files"), unusual PE files (see "PE analysis"), and ZIP files with
+   such members, with bzip2/LZMA members or with a VBA macro project.
 3. ClamAV and VirusTotal (if on) run in Python on the `wg` results.
 
 The results are the same as a Python-only scan (`tests/test_rust_engine.py`).
@@ -223,6 +223,20 @@ Test result: 5,394 files (PE files built with clang and lld-link, damaged copies
 PE files in ZIP files) gave the same score, reasons and details in both. About 8 %
 went to Python.
 
+## OLE files
+
+Python checks OLE files (old Office files, MSI) with oletools: `archives.ole_macro_hits`.
+That check gives hits only when oletools finds VBA macros. `wg-core/src/ole.rs` does not
+parse the file. It proves that oletools cannot find macros: no storage named "VBA", no
+`Attribut\0` (the start of compressed VBA code, also split across two 64-byte sectors),
+no PowerPoint streams, no ZIP, XML or MHT data, and normal sector sizes. Then the result
+is "no hits", as in Python. Other OLE files go to Python, which does the macro analysis.
+
+Test result: 4,800 OLE files (built with random streams, VBA projects, `Attribut\0` split
+across sectors that are not next to each other, and damaged copies) gave the same score,
+reasons and details in both. Python found macros in 1,475 of them, and Rust sent all of
+them to Python.
+
 ## Self-detection
 
 The binaries contain the YARA rules and the pattern table. In plain text, every scanner
@@ -233,8 +247,8 @@ is in `crates/wg-core/data/patterns.tsv`. It must stay the same as `SCRIPT_PATTE
 
 ## Differences from Python (today)
 
-- No deep analysis of OLE files and unusual PE files yet (also as ZIP members), no
-  bzip2/LZMA ZIP members, and no OLE macro analysis of OOXML files. For these files,
+- No macro analysis of OLE files and no deep analysis of unusual PE files yet (also as
+  ZIP members), no bzip2/LZMA ZIP members, and no OLE macro analysis of OOXML files. For these files,
   Python can give a higher score.
   `details.deep_analysis` tells you when this applies.
 - No ClamAV and no VirusTotal.

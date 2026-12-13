@@ -7,12 +7,12 @@
 //! 4. Double extension, script and shell patterns, file-name tricks
 //! 5. Reduced points in text/source/skip files are capped below "suspicious"
 //!
-//! 6. Deep analysis: PE (`pe.rs`), ELF (`elf.rs`) and ZIP/OOXML with the members
-//!    (`zip.rs`, `Worker::scan_zip`), then file-name tricks, masquerade
+//! 6. Deep analysis: PE (`pe.rs`), ELF (`elf.rs`), ZIP/OOXML with the members
+//!    (`zip.rs`, `Worker::scan_zip`) and OLE files without macros (`ole.rs`), then file-name tricks, masquerade
 //!    (`masquerade.rs`) and anti-monitoring (`antimonitor.rs`)
 //!
-//! Not in Rust yet: OLE deep analysis (also as ZIP members), unusual PE files (see
-//! `pe.rs`), bzip2/LZMA ZIP members, the OLE macro check of OOXML files with a VBA
+//! Not in Rust yet: the macro analysis of OLE files that can have macros (also as ZIP
+//! members), unusual PE files (see `pe.rs`), bzip2/LZMA ZIP members, the OLE macro check of OOXML files with a VBA
 //! project, ClamAV and VirusTotal. These files get `details.deep_analysis` =
 //! [`NOT_IN_RUST`], and the desktop app scans them with Python.
 
@@ -535,7 +535,7 @@ impl Worker<'_> {
                 "deep_analysis",
                 format!("skipped: file larger than {} MB", MAX_DEEP >> 20),
             );
-        } else if matches!(kind, Kind::Pe | Kind::Elf | Kind::Zip) {
+        } else if deep_kind {
             let whole;
             let data: &[u8] = match (src.data, src.path) {
                 (Some(d), _) => d,
@@ -564,12 +564,15 @@ impl Worker<'_> {
                     f.add(pts, why);
                 }
                 f.details.extend(det);
+            } else if kind == Kind::Ole {
+                // Python: archives.ole_macro_hits. See ole.rs: no hits unless macros are possible.
+                if crate::ole::may_have_macros(data) {
+                    f.detail("deep_analysis", NOT_IN_RUST);
+                    self.fallback = true;
+                }
             } else {
                 self.scan_zip(f, data, depth, budget);
             }
-        } else if deep_kind {
-            f.detail("deep_analysis", NOT_IN_RUST);
-            self.fallback = true;
         }
 
         for (pts, why) in h::name_hits(name) {

@@ -349,3 +349,82 @@ def test_rust_name_tables_match_python():
     assert tables["winwalk"] == ["EnumWindows", "EnumChildWindows"]
     assert tables["winfg"] == ["GetForegroundWindow"]
     assert tables["taskclass"] == ["TaskManagerWindow"]
+
+
+def _ole(streams: dict[str, bytes]) -> bytes:
+    """A small OLE (CFB v3) file. Keys are paths ("Macros/VBA/dir"); streams are padded to
+    4096 bytes, so no mini stream is needed."""
+    import struct
+    end, free, nos = 0xFFFFFFFE, 0xFFFFFFFF, 0xFFFFFFFF
+    entries = [["Root Entry", 5, [], b""]]
+    index = {"": 0}
+    for path, blob in streams.items():
+        parts = path.split("/")
+        for i in range(1, len(parts) + 1):
+            p = "/".join(parts[:i])
+            if p not in index:
+                stream = i == len(parts)
+                index[p] = len(entries)
+                entries.append([parts[i - 1], 2 if stream else 1, [], blob.ljust(4096, b"\0") if stream else b""])
+                entries[index["/".join(parts[:i - 1])]][2].append(index[p])
+    nent = len(entries)
+    dir_sectors = (nent * 128 + 511) // 512
+    sector, starts = 1 + dir_sectors, {}
+    for i, e in enumerate(entries):
+        if e[1] == 2:
+            starts[i] = sector
+            sector += len(e[3]) // 512
+    fat = [0xFFFFFFFD] + [free] * 127
+    chains = [(1, dir_sectors)] + [(starts[i], len(entries[i][3]) // 512) for i in starts]
+    for s, n in chains:
+        for k in range(n):
+            fat[s + k] = s + k + 1 if k + 1 < n else end
+    assert sector <= 128
+    dirb = bytearray()
+    right = {}
+    for e in entries:
+        for a, b in zip(e[2], e[2][1:]):
+            right[a] = b
+    for i, (name, typ, kids, blob) in enumerate(entries):
+        ent = bytearray(128)
+        n = name.encode("utf-16le")
+        ent[:len(n)] = n
+        struct.pack_into("<HBBIII", ent, 64, len(n) + 2, typ, 1, nos, right.get(i, nos), kids[0] if kids else nos)
+        struct.pack_into("<IQ", ent, 116, starts.get(i, end if typ == 5 else 0), len(blob))
+        dirb += ent
+    hdr = bytearray(512)
+    hdr[:8] = bytes.fromhex("D0CF11E0A1B11AE1")
+    struct.pack_into("<HHHHH", hdr, 24, 0x3E, 3, 0xFFFE, 9, 6)
+    struct.pack_into("<IIIIIIIII", hdr, 40, 0, 1, 1, 0, 4096, end, 0, end, 0)
+    struct.pack_into("<109I", hdr, 76, 0, *([free] * 108))
+    out = bytes(hdr) + b"".join(struct.pack("<I", x) for x in fat) + bytes(dirb).ljust(dir_sectors * 512, b"\0")
+    for i in starts:
+        out += entries[i][3]
+    return out
+
+
+@needs_wg
+def test_ole_files_without_macros_stay_in_rust(home, tmp_path):
+    """OLE files where oletools cannot find macros are done in Rust; the others go to Python."""
+    data = tmp_path / "ole"
+    data.mkdir()
+    plain = _ole({"WordDocument": b"Hello" * 100, "\x05SummaryInformation": b"\x01" * 50})
+    (data / "plain.doc").write_bytes(plain)
+    (data / "a.zip").write_bytes(_zip([("old.xls", plain)]))
+    (data / "vba.doc").write_bytes(_ole({"WordDocument": b"x", "Macros/PROJECT": b"ID=1",
+                                         "Macros/VBA/_VBA_PROJECT": b"\xcc\x61", "Macros/VBA/dir": b"\x01"}))
+    (data / "attr.xls").write_bytes(_ole({"Workbook": b"y", "Module1": b"\x00Attribut\x00e VB_Name"}))
+    sc = Scanner()
+    py = {Path(f.path).name: key(f)[2:] for f in sc.scan(data)}
+    hy = rust_engine.HybridScan(wg=WG, scanner=sc)
+    rs = {Path(f.path).name: key(f)[2:] for f in hy.run([data])}
+    assert hy.deep == 2
+    assert rs == py
+    if archives_has_oletools():
+        assert "Contains VBA macros" in py["vba.doc"][2]
+        assert "Contains VBA macros" in py["attr.xls"][2]
+
+
+def archives_has_oletools() -> bool:
+    from waregone.detect import archives
+    return archives.get_olevba() is not None

@@ -14,6 +14,7 @@ pub mod heuristics;
 pub mod home;
 pub mod masquerade;
 mod ordlookup;
+pub mod ole;
 pub mod pe;
 pub mod quarantine;
 #[cfg(feature = "yara")]
