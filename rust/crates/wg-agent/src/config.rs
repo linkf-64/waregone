@@ -79,22 +79,30 @@ impl AgentConfig {
     }
 }
 
+/// The folders in a profile that the agent watches by default.
+pub const DOC_FOLDERS: [&str; 6] = [
+    "Documents",
+    "Desktop",
+    "Pictures",
+    "Music",
+    "Videos",
+    "Downloads",
+];
+
+/// The default folders of one profile that exist.
+pub fn document_folders(home: &Path) -> Vec<PathBuf> {
+    DOC_FOLDERS
+        .iter()
+        .map(|d| home.join(d))
+        .filter(|p| p.is_dir())
+        .collect()
+}
+
 pub fn default_paths() -> Vec<PathBuf> {
     let home =
         std::env::var_os(if cfg!(windows) { "USERPROFILE" } else { "HOME" }).map(PathBuf::from);
     let Some(home) = home else { return Vec::new() };
-    let found: Vec<PathBuf> = [
-        "Documents",
-        "Desktop",
-        "Pictures",
-        "Music",
-        "Videos",
-        "Downloads",
-    ]
-    .iter()
-    .map(|d| home.join(d))
-    .filter(|p| p.is_dir())
-    .collect();
+    let found = document_folders(&home);
     if found.is_empty() {
         vec![home]
     } else {

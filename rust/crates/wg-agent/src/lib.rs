@@ -4,6 +4,8 @@
 pub mod config;
 pub mod service;
 pub mod store;
+#[cfg(windows)]
+pub mod winsvc;
 
 pub mod agent;
 pub mod ipc;

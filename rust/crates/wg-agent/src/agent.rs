@@ -17,6 +17,9 @@ pub struct RunOptions {
     /// Also print each event to stdout (the systemd journal).
     pub print: bool,
     pub stop: Arc<AtomicBool>,
+    /// The Windows service for all users: the pipe gets the all-users security, and
+    /// the `stop` request is refused (the service manager stops the service).
+    pub system: bool,
 }
 
 fn unix_now() -> f64 {
@@ -31,7 +34,7 @@ pub fn run(opts: RunOptions) -> Result<(), String> {
     let cfg = opts.config.clone();
     let response: Mode = cfg.response.parse()?;
     let paths = cfg.watch_paths();
-    let listener = ipc::bind(&opts.socket)?;
+    let listener = ipc::bind_for(&opts.socket, opts.system)?;
 
     let home = wg_core::home::waregone_home();
     std::fs::create_dir_all(&home).map_err(|e| format!("{}: {e}", home.display()))?;
@@ -107,8 +110,16 @@ pub fn run(opts: RunOptions) -> Result<(), String> {
     let stop_for_handler = stop.clone();
     let store3 = store.clone();
     let cfg2 = cfg.clone();
+    let system = opts.system;
     let handler: ipc::Handler = Arc::new(move |req: &Value| -> Value {
-        match req.get("cmd").and_then(Value::as_str).unwrap_or("") {
+        let cmd = req.get("cmd").and_then(Value::as_str).unwrap_or("");
+        if system && crate::service::system_denies(cmd) {
+            return json!({
+                "ok": false,
+                "error": "permission denied: an administrator stops the service with `wg-agent service stop --system`"
+            });
+        }
+        match cmd {
             "ping" => json!({"ok": true}),
             "status" => {
                 let s = store3.lock().map_err(|_| ()).ok();

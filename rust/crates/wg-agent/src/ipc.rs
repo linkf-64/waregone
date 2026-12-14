@@ -17,6 +17,12 @@
 //! the first instance is made with FILE_FLAG_FIRST_PIPE_INSTANCE, so another program
 //! cannot take the name first while the agent runs.
 //!
+//! The Windows service (all users) uses the pipe `\\.\pipe\waregone-service`. Its security
+//! descriptor lets SYSTEM and administrators do everything. Authenticated users can read
+//! and write the pipe, but they cannot make a new instance of it (no fake server). The
+//! service refuses `stop` (see `service::system_denies`): only the service manager stops
+//! it. All other requests are read-only.
+//!
 //! Requests larger than 64 KiB are refused.
 
 use serde_json::{json, Value};
@@ -83,6 +89,40 @@ pub fn socket_path() -> PathBuf {
         .filter(|c| c.is_ascii_alphanumeric() || matches!(c, '-' | '_' | '.'))
         .collect();
     PathBuf::from(format!(r"\\.\pipe\waregone-agent-{user}"))
+}
+
+/// The pipe of the Windows service (all users). Same name on every system, so tests and
+/// documents can use it; only the Windows agent can serve it.
+pub fn system_socket_path() -> PathBuf {
+    PathBuf::from(crate::service::SYSTEM_PIPE)
+}
+
+/// The endpoints a client tries, in this order. `$WG_AGENT_SOCKET` alone, if set. Else the
+/// agent of the user, then (Windows only) the service for all users.
+pub fn default_endpoints() -> Vec<PathBuf> {
+    if std::env::var_os("WG_AGENT_SOCKET").is_some() {
+        return vec![socket_path()];
+    }
+    let mut v = vec![socket_path()];
+    if cfg!(windows) {
+        v.push(system_socket_path());
+    }
+    v
+}
+
+/// Send one request to the first endpoint that answers. The error is the one of the first
+/// endpoint (the user agent), the most useful message when no agent runs.
+pub fn request_any(endpoints: &[PathBuf], req: &Value) -> Result<Value, String> {
+    let mut first_err = None;
+    for p in endpoints {
+        match request(p, req) {
+            Ok(v) => return Ok(v),
+            Err(e) => {
+                first_err.get_or_insert(e);
+            }
+        }
+    }
+    Err(first_err.unwrap_or_else(|| "no agent endpoint".to_string()))
 }
 
 #[cfg(unix)]
@@ -168,6 +208,11 @@ mod unix {
         Ok(l)
     }
 
+    /// Same as [`bind`]. The service for all users exists on Windows only.
+    pub fn bind_for(path: &Path, _system: bool) -> Result<UnixListener, String> {
+        bind(path)
+    }
+
     /// Accept connections until `stop` is set. Each connection gets its own thread.
     pub fn serve(listener: UnixListener, handler: Handler, stop: Arc<AtomicBool>) {
         listener.set_nonblocking(true).ok();
@@ -232,8 +277,10 @@ mod windows {
     use std::sync::Arc;
     use std::time::{Duration, Instant};
     use windows_sys::Win32::Foundation::{
-        CloseHandle, GetLastError, ERROR_PIPE_CONNECTED, HANDLE, INVALID_HANDLE_VALUE,
+        CloseHandle, GetLastError, LocalFree, ERROR_PIPE_CONNECTED, HANDLE, INVALID_HANDLE_VALUE,
     };
+    use windows_sys::Win32::Security::Authorization::ConvertStringSecurityDescriptorToSecurityDescriptorW;
+    use windows_sys::Win32::Security::SECURITY_ATTRIBUTES;
     use windows_sys::Win32::Storage::FileSystem::{
         FlushFileBuffers, FILE_FLAG_FIRST_PIPE_INSTANCE, PIPE_ACCESS_DUPLEX,
     };
@@ -248,19 +295,74 @@ mod windows {
         path: PathBuf,
         name: Vec<u16>,
         first: Option<HANDLE>,
+        sd: Option<SecurityDescriptor>,
+    }
+
+    /// A security descriptor made from an SDDL string. Freed when dropped.
+    struct SecurityDescriptor(*mut std::ffi::c_void);
+
+    impl SecurityDescriptor {
+        fn from_sddl(sddl: &str) -> std::io::Result<Self> {
+            let w: Vec<u16> = sddl.encode_utf16().chain(std::iter::once(0)).collect();
+            let mut sd = std::ptr::null_mut();
+            // SAFETY: `w` is NUL-terminated; revision 1 is SDDL_REVISION_1.
+            let ok = unsafe {
+                ConvertStringSecurityDescriptorToSecurityDescriptorW(
+                    w.as_ptr(),
+                    1,
+                    &mut sd,
+                    std::ptr::null_mut(),
+                )
+            };
+            if ok == 0 {
+                return Err(std::io::Error::last_os_error());
+            }
+            Ok(SecurityDescriptor(sd))
+        }
+    }
+
+    impl Drop for SecurityDescriptor {
+        fn drop(&mut self) {
+            // SAFETY: allocated by the call above, freed once.
+            unsafe { LocalFree(self.0) };
+        }
     }
 
     // SAFETY: the pipe handle is owned by the listener and used by one thread at a time.
     unsafe impl Send for Listener {}
 
-    fn create_instance(name: &[u16], first: bool) -> std::io::Result<HANDLE> {
+    /// Open a pipe as a client with exactly the rights that the service pipe gives to
+    /// users (no `FILE_CREATE_PIPE_INSTANCE`, which generic write rights include).
+    fn open_pipe(path: &Path) -> std::io::Result<File> {
+        use std::os::windows::fs::OpenOptionsExt;
+        OpenOptions::new()
+            .read(true)
+            .write(true)
+            .access_mode(crate::service::PIPE_CLIENT_ACCESS)
+            .open(path)
+    }
+
+    fn create_instance(
+        name: &[u16],
+        first: bool,
+        sd: Option<&SecurityDescriptor>,
+    ) -> std::io::Result<HANDLE> {
         let flags = PIPE_ACCESS_DUPLEX
             | if first {
                 FILE_FLAG_FIRST_PIPE_INSTANCE
             } else {
                 0
             };
-        // SAFETY: `name` is NUL-terminated; default security attributes.
+        let sa = sd.map(|sd| SECURITY_ATTRIBUTES {
+            nLength: std::mem::size_of::<SECURITY_ATTRIBUTES>() as u32,
+            lpSecurityDescriptor: sd.0,
+            bInheritHandle: 0,
+        });
+        let sa_ptr = sa
+            .as_ref()
+            .map_or(std::ptr::null(), |a| a as *const SECURITY_ATTRIBUTES);
+        // SAFETY: `name` is NUL-terminated; `sa_ptr` is null (default security) or points
+        // to `sa`, which lives until the call returns.
         let h = unsafe {
             CreateNamedPipeW(
                 name.as_ptr(),
@@ -270,7 +372,7 @@ mod windows {
                 65536,
                 65536,
                 0,
-                std::ptr::null(),
+                sa_ptr,
             )
         };
         if h == INVALID_HANDLE_VALUE {
@@ -282,6 +384,12 @@ mod windows {
     /// Make the pipe. Refuses if another agent answers on it, or if another program
     /// already owns the name.
     pub fn bind(path: &Path) -> Result<Listener, String> {
+        bind_for(path, false)
+    }
+
+    /// Like [`bind`]. With `system` the pipe has the security descriptor of the service
+    /// for all users (`service::pipe_sddl`); else the default one (the user only).
+    pub fn bind_for(path: &Path, system: bool) -> Result<Listener, String> {
         if request(path, &json!({"cmd": "ping"})).is_ok() {
             return Err(format!(
                 "another wg-agent is already running ({})",
@@ -293,12 +401,21 @@ mod windows {
             .encode_wide()
             .chain(std::iter::once(0))
             .collect();
-        let first = create_instance(&name, true)
+        let sd = if system {
+            Some(
+                SecurityDescriptor::from_sddl(&crate::service::pipe_sddl())
+                    .map_err(|e| format!("cannot make the pipe security: {e}"))?,
+            )
+        } else {
+            None
+        };
+        let first = create_instance(&name, true, sd.as_ref())
             .map_err(|e| format!("cannot create the pipe {}: {e}", path.display()))?;
         Ok(Listener {
             path: path.to_path_buf(),
             name,
             first: Some(first),
+            sd,
         })
     }
 
@@ -310,12 +427,12 @@ mod windows {
             while !stop2.load(Ordering::SeqCst) {
                 std::thread::sleep(Duration::from_millis(100));
             }
-            let _ = OpenOptions::new().read(true).write(true).open(&path);
+            let _ = open_pipe(&path);
         });
         while !stop.load(Ordering::SeqCst) {
             let h = match listener.first.take() {
                 Some(h) => h,
-                None => match create_instance(&listener.name, false) {
+                None => match create_instance(&listener.name, false, listener.sd.as_ref()) {
                     Ok(h) => h,
                     Err(_) => {
                         std::thread::sleep(Duration::from_millis(200));
@@ -357,7 +474,7 @@ mod windows {
     pub fn request(path: &Path, req: &Value) -> Result<Value, String> {
         let end = Instant::now() + Duration::from_secs(2);
         let mut f = loop {
-            match OpenOptions::new().read(true).write(true).open(path) {
+            match open_pipe(path) {
                 Ok(f) => break f,
                 Err(e) if e.raw_os_error() == Some(ERROR_PIPE_BUSY) && Instant::now() < end => {
                     std::thread::sleep(Duration::from_millis(20));

@@ -25,6 +25,7 @@ fn main() -> ExitCode {
             socket: wg_agent::ipc::socket_path(),
             print: false,
             stop: Arc::new(AtomicBool::new(false)),
+            system: false,
         })
     });
     match r {

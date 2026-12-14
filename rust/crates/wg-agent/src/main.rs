@@ -4,6 +4,9 @@
 //!   wg-agent status | alerts | stop
 //!   wg-agent config [--path DIR]... [--response MODE] [--quarantine|--no-quarantine]
 //!   wg-agent service print | install | uninstall   (systemd user unit; Windows: Run key)
+//!   wg-agent service install | uninstall | start | stop | status --system
+//!                                  (Windows service for all users; needs administrator)
+//!   wg-agent service-run           (hidden: the service manager calls this)
 
 use clap::{Args, Parser, Subcommand};
 use std::path::PathBuf;
@@ -17,6 +20,10 @@ use wg_agent::config::AgentConfig;
     about = "Waregone background agent (ransomware guard as a user service)"
 )]
 struct Cli {
+    /// Windows: use the service for all users (its pipe and its settings in
+    /// %ProgramData%\Waregone) instead of the agent of the current user
+    #[arg(long, global = true)]
+    system: bool,
     #[command(subcommand)]
     cmd: Cmd,
 }
@@ -45,11 +52,15 @@ enum Cmd {
     Stop,
     /// Show the settings, or change them ($WAREGONE_HOME/agent.json)
     Config(Overrides),
-    /// Start at login: the systemd user service (Linux) or the Run registry value (Windows)
+    /// Start at login: the systemd user service (Linux) or the Run registry value (Windows).
+    /// With --system (Windows, administrator): the service for all users
     Service {
-        #[arg(value_parser = ["print", "install", "uninstall"])]
+        #[arg(value_parser = ["print", "install", "uninstall", "start", "stop", "status"])]
         action: String,
     },
+    /// The entry point of the Windows service. The service manager calls it.
+    #[command(hide = true)]
+    ServiceRun,
 }
 
 #[derive(Args, Default)]
@@ -133,13 +144,21 @@ fn load_config() -> Result<AgentConfig, String> {
 
 fn main() -> ExitCode {
     let cli = Cli::parse();
+    let system = cli.system;
     let r = match cli.cmd {
         Cmd::Run(o) => cmd_run(o),
-        Cmd::Status { json } => cmd_status(json),
-        Cmd::Alerts { all, after, json } => cmd_alerts(all, after, json),
-        Cmd::Stop => cmd_stop(),
-        Cmd::Config(o) => cmd_config(o),
-        Cmd::Service { action } => cmd_service(&action),
+        Cmd::Status { json } => cmd_status(system, json),
+        Cmd::Alerts { all, after, json } => cmd_alerts(system, all, after, json),
+        Cmd::Stop => cmd_stop(system),
+        Cmd::Config(o) => cmd_config(system, o),
+        Cmd::Service { action } if system => cmd_service_system(&action),
+        Cmd::Service { action } => match action.as_str() {
+            "start" | "stop" | "status" => Err(format!(
+                "`service {action}` needs --system (Windows service)"
+            )),
+            _ => cmd_service(&action),
+        },
+        Cmd::ServiceRun => cmd_service_run(),
     };
     match r {
         Ok(code) => ExitCode::from(code),
@@ -150,7 +169,76 @@ fn main() -> ExitCode {
     }
 }
 
-fn cmd_config(o: Overrides) -> Result<u8, String> {
+/// `--system`: the settings of the service are in its own folder, not in the profile.
+#[cfg(windows)]
+fn use_system_home() -> Result<(), String> {
+    std::env::set_var("WAREGONE_HOME", wg_agent::winsvc::data_dir());
+    Ok(())
+}
+
+#[cfg(not(windows))]
+fn use_system_home() -> Result<(), String> {
+    Err("--system is for the Windows service only".into())
+}
+
+#[cfg(windows)]
+fn cmd_service_system(action: &str) -> Result<u8, String> {
+    use wg_agent::winsvc;
+    match action {
+        "print" => {
+            println!("Service: {}", wg_agent::service::SERVICE_NAME);
+            println!(
+                "Program: {}",
+                winsvc::install_dir()
+                    .join(wg_agent::service::SERVICE_EXE)
+                    .display()
+            );
+            println!("Data: {}", winsvc::data_dir().display());
+            println!("Pipe: {}", wg_agent::service::SYSTEM_PIPE);
+            match winsvc::state()? {
+                Some(s) => println!("Installed: {s:?}"),
+                None => println!("Not installed."),
+            }
+        }
+        "install" => winsvc::install()?,
+        "uninstall" => winsvc::uninstall()?,
+        "start" => winsvc::start()?,
+        "stop" => winsvc::stop()?,
+        _ => match winsvc::state()? {
+            Some(windows_service::service::ServiceState::Running) => println!("The service runs."),
+            Some(s) => {
+                println!("The service is {s:?}.");
+                return Ok(3);
+            }
+            None => {
+                println!("The service is not installed.");
+                return Ok(3);
+            }
+        },
+    }
+    Ok(0)
+}
+
+#[cfg(not(windows))]
+fn cmd_service_system(_action: &str) -> Result<u8, String> {
+    Err("the service for all users is for Windows only. On Linux, use a systemd user unit: `wg-agent service install`".into())
+}
+
+#[cfg(windows)]
+fn cmd_service_run() -> Result<u8, String> {
+    wg_agent::winsvc::run_dispatcher()?;
+    Ok(0)
+}
+
+#[cfg(not(windows))]
+fn cmd_service_run() -> Result<u8, String> {
+    Err("service-run is for the Windows service only".into())
+}
+
+fn cmd_config(system: bool, o: Overrides) -> Result<u8, String> {
+    if system {
+        use_system_home()?;
+    }
     let path = AgentConfig::file();
     let mut c = load_config()?;
     if o.changes_anything() {
@@ -162,8 +250,13 @@ fn cmd_config(o: Overrides) -> Result<u8, String> {
         }
         c.save(&path)
             .map_err(|e| format!("{}: {e}", path.display()))?;
+        let how = if system {
+            "wg-agent service stop --system, then wg-agent service start --system"
+        } else {
+            "systemctl --user restart wg-agent"
+        };
         println!(
-            "Saved {}. Restart the agent to use it (systemctl --user restart wg-agent).",
+            "Saved {}. Restart the agent to use it ({how}).",
             path.display()
         );
     }
@@ -273,12 +366,19 @@ fn cmd_run(o: Overrides) -> Result<u8, String> {
         socket: wg_agent::ipc::socket_path(),
         print: !o.quiet,
         stop,
+        system: false,
     })?;
     Ok(0)
 }
 
-fn ask(req: serde_json::Value) -> Result<serde_json::Value, String> {
-    let v = wg_agent::ipc::request(&wg_agent::ipc::socket_path(), &req)?;
+/// Ask the agent of the user; on Windows, then the service for all users.
+fn ask(system: bool, req: serde_json::Value) -> Result<serde_json::Value, String> {
+    let endpoints = if system {
+        vec![wg_agent::ipc::system_socket_path()]
+    } else {
+        wg_agent::ipc::default_endpoints()
+    };
+    let v = wg_agent::ipc::request_any(&endpoints, &req)?;
     if v.get("ok").and_then(|b| b.as_bool()) != Some(true) {
         return Err(v
             .get("error")
@@ -289,8 +389,8 @@ fn ask(req: serde_json::Value) -> Result<serde_json::Value, String> {
     Ok(v)
 }
 
-fn cmd_status(json: bool) -> Result<u8, String> {
-    let v = match ask(serde_json::json!({"cmd": "status"})) {
+fn cmd_status(system: bool, json: bool) -> Result<u8, String> {
+    let v = match ask(system, serde_json::json!({"cmd": "status"})) {
         Ok(v) => v,
         Err(e) => {
             if json {
@@ -344,8 +444,11 @@ fn cmd_status(json: bool) -> Result<u8, String> {
     Ok(0)
 }
 
-fn cmd_alerts(all: bool, after: u64, json: bool) -> Result<u8, String> {
-    let v = ask(serde_json::json!({"cmd": "alerts", "after": after, "all": all, "limit": 1000}))?;
+fn cmd_alerts(system: bool, all: bool, after: u64, json: bool) -> Result<u8, String> {
+    let v = ask(
+        system,
+        serde_json::json!({"cmd": "alerts", "after": after, "all": all, "limit": 1000}),
+    )?;
     if json {
         println!("{v}");
         return Ok(0);
@@ -367,8 +470,8 @@ fn cmd_alerts(all: bool, after: u64, json: bool) -> Result<u8, String> {
     Ok(0)
 }
 
-fn cmd_stop() -> Result<u8, String> {
-    ask(serde_json::json!({"cmd": "stop"}))?;
+fn cmd_stop(system: bool) -> Result<u8, String> {
+    ask(system, serde_json::json!({"cmd": "stop"}))?;
     println!("The agent is stopping.");
     Ok(0)
 }

@@ -55,6 +55,9 @@ jobs:
         run: cargo clippy --all-targets -- -D warnings
       - name: Tests
         run: cargo test
+      - name: Windows service (install, run, stop, uninstall; needs administrator)
+        if: runner.os == 'Windows'
+        run: cargo test -p wg-agent --test winsvc -- --ignored --test-threads=1
       - name: Tests without YARA
         run: cargo test -p wg-core --no-default-features
 
