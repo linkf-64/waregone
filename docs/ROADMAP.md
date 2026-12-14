@@ -46,7 +46,7 @@ Status on 2026-12-13 (v0.6.0 and v0.7.0 tagged):
 
 > **WARNING:** No lesson in Parts 1 to 4 uses real malware. The tests use harmless test files
 > and a simulator that changes only its own temporary folder. Use real malware only in Part 5,
-> only in a virtual machine with no network, and only after Claude reviews the lab setup.
+> only in a virtual machine with no network, and only after Claude reviews the lab setup. The lab and its review checklist are in [lab.md](lab.md).
 
 ## Progress
 
