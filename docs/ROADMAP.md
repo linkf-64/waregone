@@ -29,7 +29,7 @@ At about 8 hours each week:
 | 2 | 10 to 15 | `wg guard` finds and stops mass encryption | 2 to 3 weeks | |
 | 3 | 16 to 19 | YARA in Rust, the app uses `wg`, CI on Linux and Windows | 2 weeks | v0.6.0 |
 | 4 | 20 to 24 | `wg-agent` as a systemd service, the app shows its alerts | 3 weeks | v0.7.0 |
-| 5 | optional | eBPF sensor in Rust (`aya`), evaluation lab with real malware in a VM, Windows service | open | v1.0.0 |
+| 5 | optional | eBPF sensor in Rust (`aya`), evaluation lab with real malware in a VM, Windows service for all users (code done, see `windows-service.md`; untested on real Windows) | open | v1.0.0 |
 
 Total for Parts 1 to 4: about 10 to 12 weeks.
 
