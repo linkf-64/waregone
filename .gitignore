@@ -9,3 +9,5 @@ packaging/build-icons/
 dist/
 rust/target/
 lab/host/lab.conf
+rust/ebpf/target/
+rust/ebpf/out/

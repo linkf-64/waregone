@@ -1,0 +1,33 @@
+# The eBPF program of the Linux file sensor.
+#
+# This crate is NOT a member of the Waregone workspace. It builds only with nightly Rust,
+# for the target bpfel-unknown-none, and it needs bpf-linker. Build it with
+# `scripts/build-ebpf.sh` from the repository root.
+[package]
+name = "wg-sensor-ebpf"
+version = "0.1.0"
+edition = "2021"
+publish = false
+
+[dependencies]
+aya-ebpf = "0.3"
+wg-sensor-common = { path = "../../crates/wg-sensor-common" }
+
+[[bin]]
+name = "wg-sensor-ebpf"
+path = "src/main.rs"
+
+[profile.dev]
+opt-level = 3
+debug = false
+overflow-checks = false
+panic = "abort"
+
+[profile.release]
+lto = true
+panic = "abort"
+codegen-units = 1
+debug = 2
+
+# An empty workspace table makes this crate its own workspace root.
+[workspace]

@@ -1,7 +1,10 @@
 # Waregone Rust core. Build: cargo build --release (binary: target/release/wg)
 [workspace]
 resolver = "2"
-members = ["crates/wg-core", "crates/wg-guard", "crates/wg-agent", "crates/wg"]
+members = ["crates/wg-core", "crates/wg-guard", "crates/wg-agent", "crates/wg", "crates/wg-sensor-common"]
+# The eBPF program needs nightly Rust and the target bpfel-unknown-none. It is built by
+# scripts/build-ebpf.sh, never by a normal cargo build.
+exclude = ["ebpf"]
 
 [workspace.package]
 version = "0.7.0"
@@ -12,6 +15,7 @@ publish = false
 [workspace.dependencies]
 wg-core = { path = "crates/wg-core" }
 wg-guard = { path = "crates/wg-guard" }
+wg-sensor-common = { path = "crates/wg-sensor-common" }
 sha2 = "0.10"
 walkdir = "2"
 rayon = "1"
