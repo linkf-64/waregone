@@ -2,7 +2,7 @@
 from __future__ import annotations
 
 import io
-import os
+import random
 import sqlite3
 import struct
 import zipfile
@@ -13,7 +13,7 @@ def make_png(width: int = 64, height: int = 64) -> bytes:
     def chunk(t: bytes, d: bytes) -> bytes:
         return struct.pack(">I", len(d)) + t + d + struct.pack(">I", zlib.crc32(t + d) & 0xFFFFFFFF)
 
-    raw = b"".join(b"\x00" + os.urandom(width * 3) for _ in range(height))
+    raw = b"".join(b"\x00" + random.randbytes(width * 3) for _ in range(height))
     idat = zlib.compress(raw, 0)           # stored blocks keep the size large and splittable
     parts = [chunk(b"IDAT", idat[i:i + 2000]) for i in range(0, len(idat), 2000)]
     return (b"\x89PNG\r\n\x1a\n" + chunk(b"IHDR", struct.pack(">IIBBBBB", width, height, 8, 2, 0, 0, 0))
@@ -24,7 +24,7 @@ def make_jpeg(scan_len: int = 20000) -> bytes:
     def seg(m: int, body: bytes) -> bytes:
         return b"\xff" + bytes([m]) + struct.pack(">H", len(body) + 2) + body
 
-    scan = os.urandom(scan_len).replace(b"\xff", b"\xfe")
+    scan = random.randbytes(scan_len).replace(b"\xff", b"\xfe")
     # insert valid byte stuffing (FF 00) so the scan data has real 0xFF bytes
     scan = b"".join(scan[i:i + 50] + b"\xff\x00" for i in range(0, len(scan), 50))
     return (b"\xff\xd8" + seg(0xE0, b"JFIF\x00\x01\x01\x00\x00\x01\x00\x01\x00\x00")
