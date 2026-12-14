@@ -1,0 +1,52 @@
+<!--
+  Waregone lab VM. No network, no shared folder, no host channel.
+  create-vm.sh fills the @...@ values. Do not add a device without a review.
+  sda  system disk (qcow2, internal snapshot "clean")
+  sdb  results disk (raw FAT image; the guest writes, the host reads after shutdown)
+  sdc  samples ISO (read-only)
+  sdd  OS installer ISO (read-only; create-vm.sh leaves it out without an installer)
+-->
+<domain type='kvm'>
+  <name>@NAME@</name>
+  <memory unit='MiB'>@MEM_MIB@</memory>
+  <vcpu>@VCPUS@</vcpu>
+  <os>
+    <type arch='x86_64' machine='q35'>hvm</type>
+    <boot dev='hd'/>
+    <boot dev='cdrom'/>
+  </os>
+  <features><acpi/><apic/></features>
+  <cpu mode='host-passthrough'/>
+  <clock offset='localtime'/>
+  <on_poweroff>destroy</on_poweroff>
+  <on_reboot>restart</on_reboot>
+  <on_crash>destroy</on_crash>
+  <devices>
+    <emulator>/usr/bin/qemu-system-x86_64</emulator>
+    <disk type='file' device='disk'>
+      <driver name='qemu' type='qcow2'/>
+      <source file='@SYSTEM_IMG@'/>
+      <target dev='sda' bus='sata'/>
+    </disk>
+    <disk type='file' device='disk' snapshot='no'>
+      <driver name='qemu' type='raw'/>
+      <source file='@RESULTS_IMG@'/>
+      <target dev='sdb' bus='sata'/>
+    </disk>
+    <disk type='file' device='cdrom'>
+      <driver name='qemu' type='raw'/>
+      <source file='@SAMPLES_ISO@'/>
+      <target dev='sdc' bus='sata'/>
+      <readonly/>
+    </disk>
+@INSTALLER_DISK@
+    <controller type='sata' index='0'/>
+    <controller type='usb' model='qemu-xhci'/>
+    <input type='tablet' bus='usb'/>
+    <graphics type='vnc' port='-1' listen='127.0.0.1'>
+      <listen type='address' address='127.0.0.1'/>
+    </graphics>
+    <video><model type='vga'/></video>
+    <memballoon model='none'/>
+  </devices>
+</domain>

@@ -8,3 +8,4 @@ build/
 packaging/build-icons/
 dist/
 rust/target/
+lab/host/lab.conf

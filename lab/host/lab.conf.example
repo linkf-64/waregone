@@ -1,0 +1,10 @@
+# Copy to lab/host/lab.conf and edit. The scripts read this file with "source".
+LAB_VM=waregone-lab
+LAB_DIR="$HOME/waregone-lab"        # images live here (outside the repository)
+LAB_SNAPSHOT=clean
+LAB_URI=qemu:///system
+LAB_TIMEOUT_SEC=1800                # the host stops the VM after this time
+LAB_MEM_MIB=4096
+LAB_VCPUS=2
+LAB_DISK_GIB=40
+LAB_RESULTS_MIB=64
