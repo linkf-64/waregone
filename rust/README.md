@@ -158,7 +158,8 @@ Settings > Scan engine: "Automatic" or "Python only". `waregone/rust_engine.py`:
    "not in the Rust scanner yet") are scanned again by Python: some OLE files (see
    "OLE files"), unusual PE files (see "PE analysis"), and ZIP files with
    such members, with bzip2/LZMA members or with a VBA macro project.
-3. ClamAV and VirusTotal (if on) run in Python on the `wg` results.
+3. ClamAV and VirusTotal (if on) run in Python on the `wg` results. The app starts `wg`
+   with `--no-clamav`, so no file is scanned twice.
 
 The results are the same as a Python-only scan (`tests/test_rust_engine.py`).
 
@@ -250,6 +251,27 @@ checked against olevba), forms, compressed code outside the project, `Attribut\0
 across sectors that are not next to each other, and damaged copies. About 8 % went to
 Python.
 
+## ClamAV and VirusTotal
+
+`wg-core/src/engines.rs` does the same as `detect/clamav.py` and `detect/virustotal.py`.
+`wg scan` uses the same options as `waregone scan`:
+
+| Option | Effect |
+|---|---|
+| (none) | Use a clamd daemon (unix socket, `CLAMD_TCP`, 127.0.0.1:3310 on Windows) or `clamdscan` if one is found |
+| `--clamav` | Also allow `clamscan` (slow: it loads the database for each file) |
+| `--no-clamav` | Do not use ClamAV |
+| `--vt` | Look up the SHA-256 of suspicious files (needs `WAREGONE_VT_API_KEY`) |
+
+The VirusTotal request uses the system `curl` program (in Windows 10 and later, and in
+all common Linux systems), so `wg` has no TLS library. The API key goes to curl on stdin,
+so it is not in the process list. Only the SHA-256 is sent. The rate limit
+(`WAREGONE_VT_RATE`, 4 a minute by default) and the cache (`$WAREGONE_HOME/vt_cache.json`)
+are shared with Python.
+
+Test result: a fake clamd (TCP), a fake `clamdscan` and a fake VirusTotal server gave
+the same score, reasons, engine hits and details in both (`tests/test_rust_engine.py`).
+
 ## Self-detection
 
 The binaries contain the YARA rules and the pattern table. In plain text, every scanner
@@ -264,7 +286,6 @@ is in `crates/wg-core/data/patterns.tsv`. It must stay the same as `SCRIPT_PATTE
   bzip2/LZMA ZIP members, and no macro analysis of OOXML files with a VBA project. For
   these files, Python can give a higher score.
   `details.deep_analysis` tells you when this applies.
-- No ClamAV and no VirusTotal.
 - A folder that cannot be read is reported as an `error` result. Python skips it silently.
 - yara-x is stricter than libyara. A community rule file that libyara accepts can fail in
   yara-x. `wg` then leaves that file out and shows a note.

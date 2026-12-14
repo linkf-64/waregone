@@ -13,8 +13,8 @@
 //!    (`antimonitor.rs`)
 //!
 //! Not in Rust yet: unusual PE files (see `pe.rs`), some OLE files (see `olevba.rs`),
-//! bzip2/LZMA ZIP members, the macro check of OOXML files with a VBA project, ClamAV
-//! and VirusTotal. These files get `details.deep_analysis` =
+//! bzip2/LZMA ZIP members, and the macro check of OOXML files with a VBA project.
+//! ClamAV and VirusTotal (`engines.rs`) run after the analysis, before the verdict. These files get `details.deep_analysis` =
 //! [`NOT_IN_RUST`], and the desktop app scans them with Python.
 
 use crate::allowlist::Allowlist;
@@ -181,6 +181,9 @@ pub struct Scanner {
     pub threshold: u32,
     /// Rule files that did not compile (left out).
     pub rule_errors: Vec<String>,
+    /// Optional engines (`Scanner._external_engines` in Python). Off by default.
+    pub clamav: Option<crate::engines::ClamAv>,
+    pub vt: Option<crate::engines::VirusTotal>,
     #[cfg(feature = "yara")]
     pub rules: Option<crate::rules::RuleSet>,
 }
@@ -194,6 +197,8 @@ impl Scanner {
             allowlist: Allowlist::default(),
             threshold: DEFAULT_THRESHOLD,
             rule_errors: Vec::new(),
+            clamav: None,
+            vt: None,
             #[cfg(feature = "yara")]
             rules: None,
         }
@@ -261,6 +266,52 @@ impl Scanner {
     /// Scan one file. Read errors give a finding with verdict `error`.
     pub fn scan_file(&self, path: &Path) -> Finding {
         self.worker().scan_file(path)
+    }
+
+    /// `Scanner._external_engines`: ClamAV, then the VirusTotal hash lookup for files
+    /// that are already at least "suspicious".
+    fn external_engines(&self, f: &mut Finding, path: &Path) {
+        if let Some(clam) = &self.clamav {
+            let names = match clam.scan(path) {
+                Ok(n) => n,
+                Err(e) => {
+                    f.detail("clamav_error", e);
+                    Vec::new()
+                }
+            };
+            if !names.is_empty() {
+                f.add(
+                    80,
+                    format!("ClamAV: {}", names[..names.len().min(3)].join(", ")),
+                );
+                f.engine_hits.insert("clamav".into(), names);
+            }
+        }
+        if let Some(vt) = &self.vt {
+            if !f.sha256.is_empty() && f.score >= self.threshold / 2 {
+                match vt.lookup(&f.sha256) {
+                    Some(r) => {
+                        let ratio = format!("{}/{}", r.malicious, r.total);
+                        f.engine_hits
+                            .insert("virustotal".into(), vec![ratio.clone()]);
+                        f.detail(
+                            "virustotal",
+                            serde_json::json!({"malicious": r.malicious, "suspicious": r.suspicious, "total": r.total}),
+                        );
+                        if r.malicious >= 3 {
+                            f.add(80, format!("VirusTotal: {ratio} engines flag this hash"));
+                        } else if r.malicious >= 1 {
+                            f.add(25, format!("VirusTotal: {ratio} engines flag this hash"));
+                        }
+                    }
+                    None => {
+                        if let Some(reason) = vt.disabled_reason() {
+                            f.detail("virustotal_error", reason);
+                        }
+                    }
+                }
+            }
+        }
     }
 
     fn verdict(&self, score: u32) -> Verdict {
@@ -378,6 +429,7 @@ impl Worker<'_> {
         if self.fallback {
             f.detail("deep_analysis", NOT_IN_RUST);
         }
+        sc.external_engines(&mut f, path);
         f.verdict = sc.verdict(f.score);
         if f.score > 0 {
             if let Some(ih) = f.details.get("imphash").and_then(Value::as_str) {

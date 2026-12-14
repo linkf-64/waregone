@@ -1,7 +1,7 @@
 //! `wg`: the Waregone command line in Rust.
 //!
 //!   wg hash FILE...          SHA-256, same output as `sha256sum`
-//!   wg scan PATH... [--json] hashes, YARA rules and heuristics;
+//!   wg scan PATH... [--json] hashes, YARA rules and heuristics (and ClamAV/VirusTotal);
 //!                            exit code 0 clean, 1 threats, 2 error
 //!   wg scan PATH... --jsonl  one JSON line for each file as soon as it is scanned
 //!                            (used by the desktop app)
@@ -125,6 +125,17 @@ struct ScanArgs {
     /// Quarantine folder (default ~/.waregone/quarantine)
     #[arg(long, value_name = "DIR")]
     vault: Option<PathBuf>,
+    /// Use ClamAV (also allows the slow clamscan). Without this option, a clamd daemon
+    /// or clamdscan is used when one is found.
+    #[arg(long, conflicts_with = "no_clamav")]
+    clamav: bool,
+    /// Do not use ClamAV even if a daemon exists
+    #[arg(long)]
+    no_clamav: bool,
+    /// Look up the SHA-256 of suspicious files on VirusTotal (needs WAREGONE_VT_API_KEY;
+    /// only the hash is sent, never the file)
+    #[arg(long)]
+    vt: bool,
 }
 
 fn main() -> ExitCode {
@@ -164,7 +175,7 @@ fn cmd_scan(a: ScanArgs) -> u8 {
         allowlist: !a.no_allowlist,
         threshold: a.threshold,
     };
-    let scanner = match Scanner::load(&opts) {
+    let mut scanner = match Scanner::load(&opts) {
         Ok(s) => s,
         Err(e) => {
             let p = a
@@ -181,6 +192,21 @@ fn cmd_scan(a: ScanArgs) -> u8 {
     }
     if opts.yara && scanner.rule_count() == 0 {
         eprintln!("note: no YARA rules loaded; only the built-in EICAR check is used");
+    }
+    // The optional engines, as `waregone scan` (--clamav / --no-clamav / --vt).
+    if !a.no_clamav {
+        scanner.clamav = wg_core::engines::ClamAv::detect(a.clamav);
+        if scanner.clamav.is_none() && a.clamav {
+            eprintln!(
+                "note: ClamAV requested but no clamd socket, clamdscan or clamscan was found"
+            );
+        }
+    }
+    if a.vt {
+        match wg_core::engines::VirusTotal::from_env() {
+            Ok(vt) => scanner.vt = Some(vt),
+            Err(e) => eprintln!("note: VirusTotal lookup is off: {e}"),
+        }
     }
     // Never scan our own signatures or the quarantine (same as the Python version).
     let vault = a.vault.clone().unwrap_or_else(home::default_vault);

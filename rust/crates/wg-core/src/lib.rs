@@ -7,6 +7,7 @@ pub mod allowlist;
 pub mod antimonitor;
 pub mod elf;
 mod embedded;
+pub mod engines;
 pub mod filetype;
 pub mod hash;
 pub mod hashlist;

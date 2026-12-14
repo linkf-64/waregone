@@ -69,7 +69,10 @@ class HybridScan:
         self.notes = ""
 
     def command(self, paths: list[Path]) -> list[str]:
-        cmd = [str(self.wg), "scan", *map(str, paths), "--jsonl", "--threshold", str(self.threshold)]
+        # ClamAV and VirusTotal run in Python on the results (see run()), so `wg` must not
+        # use them too: --no-clamav (and no --vt).
+        cmd = [str(self.wg), "scan", *map(str, paths), "--jsonl", "--no-clamav",
+               "--threshold", str(self.threshold)]
         for e in (SIG_DIR, *self.exclude):
             cmd += ["--exclude", str(e)]
         return cmd
