@@ -10,8 +10,15 @@ publish.workspace = true
 name = "fake-ransom"
 path = "src/bin/fake_ransom.rs"
 
+[features]
+default = []
+# Optional eBPF file sensor (Linux, needs root at run time). Build the object first with
+# scripts/build-ebpf.sh. Needs Rust 1.98 or newer (the minimum of the aya crate).
+ebpf = ["dep:aya"]
+
 [dependencies]
 wg-core.workspace = true
+wg-sensor-common.workspace = true
 notify.workspace = true
 sysinfo.workspace = true
 serde.workspace = true
@@ -21,6 +28,9 @@ sha2.workspace = true
 
 [target.'cfg(unix)'.dependencies]
 libc.workspace = true
+
+[target.'cfg(target_os = "linux")'.dependencies]
+aya = { version = "0.16", optional = true }
 
 [target.'cfg(windows)'.dependencies]
 windows-sys = { version = "0.61", features = [

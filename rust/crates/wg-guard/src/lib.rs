@@ -9,6 +9,9 @@ pub mod detector;
 pub mod magic;
 pub mod monitor;
 pub mod safety;
+pub mod sensor;
+#[cfg(all(feature = "ebpf", target_os = "linux"))]
+mod sensor_ebpf;
 
 pub use detector::{Detector, DetectorConfig, Trigger};
 pub use monitor::{Guard, GuardConfig, GuardEvent, OnEvent};

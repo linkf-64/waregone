@@ -10,6 +10,10 @@ publish.workspace = true
 name = "wg"
 path = "src/main.rs"
 
+[features]
+# Linux eBPF file sensor for `wg guard --ebpf`. Run scripts/build-ebpf.sh first.
+ebpf = ["wg-guard/ebpf"]
+
 [dependencies]
 wg-core.workspace = true
 wg-guard.workspace = true

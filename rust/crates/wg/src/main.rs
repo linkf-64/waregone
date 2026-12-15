@@ -77,6 +77,11 @@ struct GuardArgs {
     /// Quarantine folder (default ~/.waregone/quarantine)
     #[arg(long, value_name = "DIR")]
     vault: Option<PathBuf>,
+    /// Use the eBPF kernel sensor for the real process of each file change (Linux, root;
+    /// needs a build with the "ebpf" feature). If it cannot start, the guard says why and
+    /// keeps the normal file monitor.
+    #[arg(long)]
+    ebpf: bool,
 }
 
 #[derive(Args)]
@@ -512,6 +517,7 @@ fn cmd_guard(a: GuardArgs) -> u8 {
         quarantine: a
             .quarantine
             .then(|| a.vault.clone().unwrap_or_else(home::default_vault)),
+        ebpf: a.ebpf,
         ..GuardConfig::default()
     };
     if a.quarantine && a.no_scan {

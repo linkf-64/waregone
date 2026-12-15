@@ -5,10 +5,11 @@
 //! when it is attributed through an open file (not the weak "top writer" guess), at most
 //! 3 processes, and never a protected process (see `safety.rs`).
 
-use crate::attribution::{attribute, Confidence, Suspect};
+use crate::attribution::{attribute, Suspect};
 use crate::canary::CanaryManager;
 use crate::detector::{Detector, DetectorConfig};
 use crate::safety::{respond, Action, Mode};
+use crate::sensor::{self, SensorHandle, SensorTable};
 use notify::event::{ModifyKind, RenameMode};
 use notify::{EventKind as NK, RecursiveMode, Watcher};
 use serde::Serialize;
@@ -73,6 +74,10 @@ pub struct GuardConfig {
     pub poll: Option<Duration>,
     /// Move malicious files to this quarantine vault (None: alert only).
     pub quarantine: Option<PathBuf>,
+    /// Try the eBPF kernel sensor (real pid and name of the process that changes files).
+    /// If it cannot start (feature not built, no root, old kernel), the guard says why
+    /// and keeps using the user-space monitor.
+    pub ebpf: bool,
 }
 
 impl Default for GuardConfig {
@@ -87,6 +92,7 @@ impl Default for GuardConfig {
             manifest: None,
             poll: None,
             quarantine: None,
+            ebpf: false,
         }
     }
 }
@@ -150,6 +156,30 @@ impl Guard {
             canary_paths = canaries.create(&roots);
         }
 
+        let sensor = if cfg.ebpf {
+            let root_text = roots[0].to_string_lossy();
+            match sensor::start_ebpf() {
+                Ok(h) => {
+                    on_event(GuardEvent::new(
+                        "info",
+                        &root_text,
+                        format!("eBPF sensor active ({})", h.summary),
+                    ));
+                    Some(h)
+                }
+                Err(why) => {
+                    on_event(GuardEvent::new(
+                        "info",
+                        &root_text,
+                        format!("eBPF sensor not used: {why}. Using the user-space file monitor."),
+                    ));
+                    None
+                }
+            }
+        } else {
+            None
+        };
+
         let (tx, rx) = mpsc::channel::<notify::Result<notify::Event>>();
         let watcher = start_watcher(&roots, tx, cfg.poll, &on_event)?;
         let stop = Arc::new(AtomicBool::new(false));
@@ -179,6 +209,19 @@ impl Guard {
             scanned: HashMap::new(),
             canary_seen: HashMap::new(),
             last_from: None,
+            canon_roots: roots
+                .iter()
+                .map(|r| {
+                    std::fs::canonicalize(r)
+                        .unwrap_or_else(|_| r.clone())
+                        .to_string_lossy()
+                        .into_owned()
+                })
+                .collect(),
+            sensor,
+            table: SensorTable::new(10.0),
+            dropped_reported: 0,
+            last_drop_check: Instant::now(),
             t0: Instant::now(),
         };
         let stop2 = stop.clone();
@@ -275,6 +318,12 @@ struct Worker {
     canary_seen: HashMap<String, Instant>,
     last_from: Option<(String, Instant)>,
     t0: Instant,
+    /// The watched folders without symbolic links (the kernel reports real paths).
+    canon_roots: Vec<String>,
+    sensor: Option<SensorHandle>,
+    table: SensorTable,
+    dropped_reported: u64,
+    last_drop_check: Instant,
 }
 
 impl Worker {
@@ -304,10 +353,67 @@ impl Worker {
                 Err(RecvTimeoutError::Timeout) => {}
                 Err(RecvTimeoutError::Disconnected) => break,
             }
+            self.drain_sensor();
             self.flush_pending();
             self.evaluate();
         }
         self.canaries.remove_all();
+    }
+
+    /// Take the events of the eBPF sensor: remember which process did what, and give the
+    /// events to the detector (it counts a path only once, so an event that the file
+    /// watcher also sees is not counted twice).
+    fn drain_sensor(&mut self) {
+        let Some(h) = &self.sensor else { return };
+        let mut batch = Vec::new();
+        while batch.len() < 5000 {
+            match h.rx.try_recv() {
+                Ok(ev) => batch.push(ev),
+                Err(_) => break,
+            }
+        }
+        let lost = h.dropped.load(Ordering::Relaxed);
+        if lost > self.dropped_reported && self.last_drop_check.elapsed() >= Duration::from_secs(5)
+        {
+            let msg = format!(
+                "eBPF sensor lost {} events (system too busy); attribution can be incomplete",
+                lost - self.dropped_reported
+            );
+            self.dropped_reported = lost;
+            self.last_drop_check = Instant::now();
+            self.emit(GuardEvent::new("info", "", msg));
+        }
+        for ev in batch {
+            self.on_sensor_event(ev);
+        }
+    }
+
+    fn on_sensor_event(&mut self, mut ev: sensor::SensorEvent) {
+        if ev.is_relative() {
+            let Some(base) = sensor::base_dir(ev.pid, ev.dirfd) else {
+                return; // the process is gone: the path is unknown
+            };
+            if !ev.resolve(Some(&base)) {
+                return;
+            }
+        }
+        // Report paths with the names that the user gave (not the resolved links).
+        ev.path = sensor::rebase(&ev.path, &self.canon_roots, &self.roots).unwrap_or(ev.path);
+        ev.path2 = ev
+            .path2
+            .map(|p| sensor::rebase(&p, &self.canon_roots, &self.roots).unwrap_or(p));
+        let watched = ev.paths().any(|p| self.roots.iter().any(|r| under(p, r)));
+        if !watched {
+            return;
+        }
+        let now = self.now();
+        self.table.record(&ev, now);
+        let skip = ev.paths().any(|p| {
+            self.ignored(p) || (self.cfg.canaries && self.canaries.is_canary(Path::new(p)))
+        });
+        if !skip {
+            sensor::feed_detector(&mut self.detector, &ev, now, |p| Path::new(p).exists());
+        }
     }
 
     fn on_notify(&mut self, ev: notify::Result<notify::Event>) {
@@ -521,12 +627,16 @@ impl Worker {
 
     /// Attribute the event to a process, apply the response, emit the event.
     fn alert(&mut self, kind: &'static str, path: &str, mut detail: String) {
-        let suspects: Vec<Suspect> = attribute(Path::new(path), &self.roots);
+        let now = self.now();
+        let mut suspects: Vec<Suspect> = self.table.suspects(path, now);
+        if suspects.is_empty() {
+            suspects = attribute(Path::new(path), &self.roots);
+        }
         let mut ev = GuardEvent::new(kind, path, "");
         if let Some(s) = suspects.first() {
             ev.pid = Some(s.pid);
             ev.process = Some(s.name.clone());
-            let low = if s.confidence == Confidence::TopWriter {
+            let low = if s.confidence.is_weak() {
                 ", low confidence"
             } else {
                 ""
@@ -544,7 +654,7 @@ impl Worker {
         if self.cfg.response != Mode::Alert {
             let strong: Vec<&Suspect> = suspects
                 .iter()
-                .filter(|s| s.confidence != Confidence::TopWriter)
+                .filter(|s| !s.confidence.is_weak())
                 .collect();
             if strong.len() > MAX_RESPONSE_TARGETS {
                 detail += &format!(

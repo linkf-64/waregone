@@ -16,14 +16,26 @@ use std::time::Duration;
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum Confidence {
+    /// The kernel (eBPF sensor) saw this process touch the file.
+    KernelEvent,
+    /// The kernel sensor saw this process make most of the recent file events in the
+    /// watched folders, but not on this exact file. Information only, like `TopWriter`.
+    KernelBusiest,
     OpenFile,
     OpenFileInFolder,
     TopWriter,
 }
 
 impl Confidence {
+    /// A guess that is shown but never used to stop a process.
+    pub fn is_weak(&self) -> bool {
+        matches!(self, Confidence::TopWriter | Confidence::KernelBusiest)
+    }
+
     pub fn as_str(&self) -> &'static str {
         match self {
+            Confidence::KernelEvent => "kernel_event",
+            Confidence::KernelBusiest => "kernel_busiest",
             Confidence::OpenFile => "open_file",
             Confidence::OpenFileInFolder => "open_file_in_folder",
             Confidence::TopWriter => "top_writer",
