@@ -103,7 +103,7 @@ jobs:
           echo "LLVM_SYS_${llvm}0_PREFIX=/usr/lib/llvm-$llvm" >> "$GITHUB_ENV"
           echo "LLVM_SYS_${llvm}1_PREFIX=/usr/lib/llvm-$llvm" >> "$GITHUB_ENV"
           echo "using LLVM $llvm"
-          LLVM_SYS_${llvm}0_PREFIX=/usr/lib/llvm-$llvm LLVM_SYS_${llvm}1_PREFIX=/usr/lib/llvm-$llvm \
+          env "LLVM_SYS_${llvm}0_PREFIX=/usr/lib/llvm-$llvm" "LLVM_SYS_${llvm}1_PREFIX=/usr/lib/llvm-$llvm" \
             cargo install bpf-linker@0.13.0 --locked --no-default-features --features "llvm-$llvm"
       - run: scripts/build-ebpf.sh
       - uses: Swatinem/rust-cache@v2
