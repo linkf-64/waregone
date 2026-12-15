@@ -91,13 +91,21 @@ jobs:
         with:
           components: rust-src
       - name: LLVM and bpf-linker
-        # bpf-linker 0.13 links LLVM 21, 22 or 23. Use the newest one that Ubuntu has.
+        # bpf-linker must use the same LLVM major version as rustc nightly, or it cannot
+        # read the bitcode ("Invalid record"). Ubuntu may not have that version yet, so
+        # take it from the official LLVM apt repository (apt.llvm.org) if needed.
         run: |
+          llvm=$(rustc +nightly -vV | sed -n 's/^LLVM version: \([0-9]*\).*/\1/p')
+          echo "rustc nightly uses LLVM $llvm"
+          case "$llvm" in 21|22|23) ;; *) echo "bpf-linker 0.13 has no feature for LLVM $llvm"; exit 1 ;; esac
           sudo apt-get update
-          for v in 23 22 21; do
-            if apt-cache show "llvm-$v-dev" >/dev/null 2>&1; then llvm=$v; break; fi
-          done
-          [ -n "$llvm" ] || { echo "no LLVM 21, 22 or 23 package"; exit 1; }
+          if ! apt-cache show "llvm-$llvm-dev" >/dev/null 2>&1; then
+            . /etc/os-release
+            curl -fsSL https://apt.llvm.org/llvm-snapshot.gpg.key | sudo gpg --dearmor -o /usr/share/keyrings/llvm.gpg
+            echo "deb [signed-by=/usr/share/keyrings/llvm.gpg] http://apt.llvm.org/$VERSION_CODENAME/ llvm-toolchain-$VERSION_CODENAME-$llvm main" \
+              | sudo tee /etc/apt/sources.list.d/llvm.list
+            sudo apt-get update
+          fi
           sudo apt-get install -y --no-install-recommends "llvm-$llvm-dev" "libpolly-$llvm-dev" zlib1g-dev libzstd-dev || \
             sudo apt-get install -y --no-install-recommends "llvm-$llvm-dev" zlib1g-dev libzstd-dev
           echo "LLVM_SYS_${llvm}0_PREFIX=/usr/lib/llvm-$llvm" >> "$GITHUB_ENV"
