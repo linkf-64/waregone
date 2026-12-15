@@ -55,11 +55,7 @@ pub fn run(opts: RunOptions) -> Result<(), String> {
                 ev.detail
             );
         }
-        if let Ok(mut f) = std::fs::OpenOptions::new()
-            .create(true)
-            .append(true)
-            .open(&log2)
-        {
+        if let Ok(mut f) = crate::service::append_log(&log2) {
             let _ = writeln!(f, "{line}");
         }
         if let Ok(mut s) = store2.lock() {

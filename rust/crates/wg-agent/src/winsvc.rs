@@ -9,9 +9,9 @@
 //! changes anything. If a later step fails, the program undoes the earlier steps.
 
 use crate::service::{
-    acl_args, profile_watch_paths, program_dir, scm_error_text, system_home, users_dir,
-    FolderAccess, FAILURE_RESET_S, RESTART_DELAYS_S, SERVICE_ARGS, SERVICE_DESCRIPTION,
-    SERVICE_DISPLAY, SERVICE_EXE, SERVICE_NAME,
+    acl_args, append_log, backup_name, is_plain_dir, owner_args, profile_watch_paths, program_dir,
+    scm_error_text, system_home, users_dir, FolderAccess, FAILURE_RESET_S, RESTART_DELAYS_S,
+    SERVICE_ARGS, SERVICE_DESCRIPTION, SERVICE_DISPLAY, SERVICE_EXE, SERVICE_NAME,
 };
 use std::ffi::OsString;
 use std::path::{Path, PathBuf};
@@ -84,10 +84,14 @@ fn wait_for(service: &Service, want: ServiceState, secs: u64) -> Result<(), Stri
 }
 
 fn icacls(dir: &Path, access: FolderAccess) -> Result<(), String> {
+    icacls_args(acl_args(dir, access))
+}
+
+fn icacls_args(args: Vec<String>) -> Result<(), String> {
     let root = env_path("SystemRoot").unwrap_or_else(|| OsString::from(r"C:\Windows"));
     let exe = PathBuf::from(root).join("System32").join("icacls.exe");
     let out = std::process::Command::new(&exe)
-        .args(acl_args(dir, access))
+        .args(&args)
         .output()
         .map_err(|e| format!("{}: {e}", exe.display()))?;
     if out.status.success() {
@@ -95,7 +99,7 @@ fn icacls(dir: &Path, access: FolderAccess) -> Result<(), String> {
     } else {
         Err(format!(
             "icacls {}: {}",
-            dir.display(),
+            args.first().map(String::as_str).unwrap_or(""),
             String::from_utf8_lossy(&out.stdout).trim()
         ))
     }
@@ -107,6 +111,8 @@ struct Undo {
     service: Option<Service>,
     exe: Option<PathBuf>,
     dirs: Vec<PathBuf>,
+    /// An old data folder that install moved away: (where it is now, where it was).
+    renamed: Option<(PathBuf, PathBuf)>,
 }
 
 impl Undo {
@@ -127,6 +133,10 @@ impl Undo {
         for d in self.dirs.iter().rev() {
             let _ = std::fs::remove_dir_all(d);
         }
+        // Put the old data folder back (a rename: it does not follow links).
+        if let Some((moved, orig)) = self.renamed {
+            let _ = std::fs::rename(moved, orig);
+        }
     }
 }
 
@@ -135,6 +145,31 @@ fn make_dir(d: &Path, undo: &mut Undo) -> Result<(), String> {
         std::fs::create_dir_all(d).map_err(|e| format!("{}: {e}", d.display()))?;
         undo.dirs.push(d.to_path_buf());
     }
+    Ok(())
+}
+
+/// Make a new, empty data folder. A user can create `%ProgramData%\Waregone` before the
+/// install, and then owns it (and could plant links in it). So an existing folder is never
+/// reused: it is renamed to `Waregone.old-<time>` (a rename does not follow links), and a
+/// fresh folder is made, locked, and only then used.
+fn fresh_data_dir(data: &Path, undo: &mut Undo) -> Result<(), String> {
+    if std::fs::symlink_metadata(data).is_ok() {
+        let secs = std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .map(|d| d.as_secs())
+            .unwrap_or(0);
+        let moved = backup_name(data, secs);
+        std::fs::rename(data, &moved)
+            .map_err(|e| format!("cannot move the old folder {} away: {e}", data.display()))?;
+        println!(
+            "The old folder {} is moved to {}. Check it, then delete it.",
+            data.display(),
+            moved.display()
+        );
+        undo.renamed = Some((moved, data.to_path_buf()));
+    }
+    std::fs::create_dir(data).map_err(|e| format!("{}: {e}", data.display()))?;
+    undo.dirs.push(data.to_path_buf());
     Ok(())
 }
 
@@ -150,9 +185,10 @@ fn do_install(mgr: &ServiceManager, undo: &mut Undo) -> Result<(), String> {
     undo.exe = Some(dest.clone());
 
     let quarantine = data.join("quarantine");
-    make_dir(&data, undo)?;
-    make_dir(&quarantine, undo)?;
+    fresh_data_dir(&data, undo)?;
+    icacls_args(owner_args(&data))?;
     icacls(&data, FolderAccess::UsersRead)?;
+    std::fs::create_dir(&quarantine).map_err(|e| format!("{}: {e}", quarantine.display()))?;
     icacls(&quarantine, FolderAccess::AdminOnly)?;
 
     let info = ServiceInfo {
@@ -329,12 +365,11 @@ pub fn run_dispatcher() -> Result<(), String> {
 fn log_line(msg: &str) {
     use std::io::Write;
     let dir = data_dir();
-    let _ = std::fs::create_dir_all(&dir);
-    if let Ok(mut f) = std::fs::OpenOptions::new()
-        .create(true)
-        .append(true)
-        .open(dir.join("service.log"))
-    {
+    // Never write into a folder that is a link: the service runs as SYSTEM.
+    if !is_plain_dir(&dir) {
+        return;
+    }
+    if let Ok(mut f) = append_log(&dir.join("service.log")) {
         let t = std::time::SystemTime::now()
             .duration_since(std::time::UNIX_EPOCH)
             .map(|d| d.as_secs())
@@ -401,9 +436,13 @@ fn run_service() -> Result<(), String> {
     };
 
     // The service runs as SYSTEM: its home folder is the data folder, not a profile.
+    // The folder must exist (install makes it) and must be a real folder, not a link.
     let home = data_dir();
-    if let Err(e) = std::fs::create_dir_all(&home) {
-        return finish(Err(format!("{}: {e}", home.display())));
+    if !is_plain_dir(&home) {
+        return finish(Err(format!(
+            "{} is missing, or is a link: the service does not run. Reinstall it.",
+            home.display()
+        )));
     }
     std::env::set_var("WAREGONE_HOME", &home);
     let mut config = match crate::config::AgentConfig::load(&crate::config::AgentConfig::file()) {

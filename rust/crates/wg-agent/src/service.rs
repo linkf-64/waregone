@@ -180,6 +180,75 @@ pub fn acl_args(dir: &Path, access: FolderAccess) -> Vec<String> {
     a
 }
 
+/// The arguments for `icacls.exe` that make Administrators the owner of a fresh folder
+/// (not recursive: never use `/T` here, it would follow planted hard links).
+pub fn owner_args(dir: &Path) -> Vec<String> {
+    vec![
+        dir.display().to_string(),
+        "/setowner".to_string(),
+        format!("*{SID_ADMINS}"),
+    ]
+}
+
+/// Where install moves an old data folder: `Waregone.old-<unix seconds>`, in the same
+/// parent. A rename does not follow links, so a planted link is moved, not entered.
+pub fn backup_name(dir: &Path, unix_secs: u64) -> PathBuf {
+    let name = dir
+        .file_name()
+        .map(|n| n.to_string_lossy().into_owned())
+        .unwrap_or_else(|| "Waregone".to_string());
+    dir.with_file_name(format!("{name}.old-{unix_secs}"))
+}
+
+/// `FILE_ATTRIBUTE_REPARSE_POINT`: symbolic links and junctions have it.
+pub const FILE_ATTRIBUTE_REPARSE_POINT: u32 = 0x400;
+
+pub fn is_reparse(attrs: u32) -> bool {
+    attrs & FILE_ATTRIBUTE_REPARSE_POINT != 0
+}
+
+fn attrs_of(m: &std::fs::Metadata) -> u32 {
+    #[cfg(windows)]
+    {
+        use std::os::windows::fs::MetadataExt;
+        m.file_attributes()
+    }
+    #[cfg(not(windows))]
+    {
+        let _ = m;
+        0
+    }
+}
+
+/// True if `dir` is a real folder: not a symbolic link, not a junction.
+pub fn is_plain_dir(dir: &Path) -> bool {
+    match std::fs::symlink_metadata(dir) {
+        Ok(m) => m.file_type().is_dir() && !is_reparse(attrs_of(&m)),
+        Err(_) => false,
+    }
+}
+
+/// Open a log file for append. Refuses an existing entry that is not a plain file
+/// (a symbolic link, a junction, a folder). The service runs as SYSTEM, so it must not
+/// write through a link.
+pub fn append_log(path: &Path) -> std::io::Result<std::fs::File> {
+    match std::fs::symlink_metadata(path) {
+        Ok(m) if !m.file_type().is_file() || is_reparse(attrs_of(&m)) => {
+            return Err(std::io::Error::other(format!(
+                "{} is not a plain file",
+                path.display()
+            )));
+        }
+        Ok(_) => {}
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => {}
+        Err(e) => return Err(e),
+    }
+    std::fs::OpenOptions::new()
+        .create(true)
+        .append(true)
+        .open(path)
+}
+
 /// The security descriptor (SDDL) of the service pipe.
 ///
 /// * SYSTEM and administrators: full control.
@@ -434,6 +503,50 @@ mod tests {
         assert!(scm_error_text(5).unwrap().contains("administrator"));
         assert!(scm_error_text(99999).is_none());
         assert!(RESTART_DELAYS_S.windows(2).all(|w| w[0] < w[1]));
+    }
+
+    #[test]
+    fn owner_backup_and_links() {
+        let o = owner_args(Path::new(r"C:\ProgramData\Waregone"));
+        assert_eq!(
+            o,
+            vec![r"C:\ProgramData\Waregone", "/setowner", "*S-1-5-32-544"]
+        );
+        assert!(
+            !o.iter().any(|a| a.eq_ignore_ascii_case("/t")),
+            "never recursive"
+        );
+        let b = backup_name(&PathBuf::from("base").join("Waregone"), 1234);
+        assert_eq!(b, PathBuf::from("base").join("Waregone.old-1234"));
+        assert!(is_reparse(0x410) && !is_reparse(0x10));
+    }
+
+    #[test]
+    fn log_and_dir_safety() {
+        let d = tempfile::tempdir().unwrap();
+        assert!(is_plain_dir(d.path()));
+        assert!(!is_plain_dir(&d.path().join("missing")));
+        let f = d.path().join("events.log");
+        {
+            use std::io::Write;
+            writeln!(append_log(&f).unwrap(), "a").unwrap();
+            writeln!(append_log(&f).unwrap(), "b").unwrap();
+        }
+        assert_eq!(std::fs::read_to_string(&f).unwrap(), "a\nb\n");
+        // A folder is not a log file.
+        assert!(append_log(d.path()).is_err());
+        #[cfg(unix)]
+        {
+            let target = d.path().join("target");
+            std::fs::write(&target, "x").unwrap();
+            let link = d.path().join("link.log");
+            std::os::unix::fs::symlink(&target, &link).unwrap();
+            assert!(append_log(&link).is_err());
+            assert_eq!(std::fs::read_to_string(&target).unwrap(), "x");
+            let dl = d.path().join("dirlink");
+            std::os::unix::fs::symlink(d.path(), &dl).unwrap();
+            assert!(!is_plain_dir(&dl));
+        }
     }
 
     #[cfg(windows)]

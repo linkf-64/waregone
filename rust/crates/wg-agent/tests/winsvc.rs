@@ -34,6 +34,15 @@ fn program_data() -> PathBuf {
     wg_agent::winsvc::data_dir()
 }
 
+/// Removes a folder when the test ends.
+struct RemoveDir(PathBuf);
+
+impl Drop for RemoveDir {
+    fn drop(&mut self) {
+        let _ = std::fs::remove_dir_all(&self.0);
+    }
+}
+
 /// Removes the service when the test ends, also after a failed assert.
 struct Cleanup;
 
@@ -49,18 +58,21 @@ impl Drop for Cleanup {
 fn service_install_run_stop_uninstall() {
     // Start from a clean machine.
     let _ = agent(&["service", "uninstall", "--system"]);
-    let watch = tempfile::tempdir().unwrap();
+    let _ = std::fs::remove_dir_all(program_data());
+
+    // A test profile with a Documents folder, so the service has a folder to watch
+    // (the CI account may have none). Removed at the end.
+    let users = wg_agent::service::users_dir(std::env::var_os("SystemDrive").as_deref());
+    let profile = users.join(format!("wg-test-{}", std::process::id()));
+    std::fs::create_dir_all(profile.join("Documents")).unwrap();
+    let _profile_guard = RemoveDir(profile.clone());
     let _cleanup = Cleanup;
 
-    // The settings: watch a test folder, so the test does not depend on user profiles.
-    // `install` keeps a data folder that already exists.
+    // A folder that a user planted before the install: install must move it away, not
+    // reuse it.
     let data = program_data();
     std::fs::create_dir_all(&data).unwrap();
-    std::fs::write(
-        data.join("agent.json"),
-        json!({"paths": [watch.path()], "scan": false}).to_string(),
-    )
-    .unwrap();
+    std::fs::write(data.join("planted.txt"), "x").unwrap();
 
     let before = agent(&["service", "status", "--system"]);
     assert_eq!(before.status.code(), Some(3), "{}", text(&before));
@@ -96,10 +108,14 @@ fn service_install_run_stop_uninstall() {
     let pipe = system_socket_path();
     let v = request(&pipe, &json!({"cmd": "status"})).unwrap();
     assert_eq!(v["ok"], true, "{v}");
-    assert_eq!(
-        v["paths"].as_array().map(|a| a.len()),
-        Some(1),
-        "watches the folder of agent.json: {v}"
+    assert!(
+        v["paths"]
+            .as_array()
+            .map(|a| a
+                .iter()
+                .any(|p| p.as_str().unwrap_or("").contains("wg-test-")))
+            .unwrap_or(false),
+        "watches the Documents folder of the test profile: {v}"
     );
     let denied = request(&pipe, &json!({"cmd": "stop"})).unwrap();
     assert_eq!(denied["ok"], false, "{denied}");

@@ -93,6 +93,25 @@ Install sets the rights of the data folder with `icacls`. It removes the inherit
 and read and run to users. The quarantine folder has no rights for users. The commands
 use security identifiers (SID), so they work on every language of Windows.
 
+Normal users can make folders in `%ProgramData%`. A user who makes `Waregone` before the
+install would own it. The user could add rights, or plant hard links, junctions or a
+`agent.json`. So install never reuses an old data folder. Follow these rules:
+
+1. If `%ProgramData%\Waregone` exists, install renames it to `Waregone.old-<unix time>`
+   in the same parent. A rename does not follow links. Install prints the new name.
+2. Install makes a new, empty folder.
+3. Install sets the owner to Administrators (`icacls /setowner *S-1-5-32-544`). It does this
+   before anything is written to the folder.
+4. Install sets the rights (`/inheritance:r` and `/grant:r`).
+5. If a later step fails, install removes the new folder and renames the old one back.
+
+Do not use `icacls /T` or `/reset /T` on a folder that a user controls. On a hard link,
+these change the rights of the link target. Check the old folder, then delete it by hand.
+
+When the service starts, it checks the data folder. If the folder is missing, a symbolic
+link or a junction, the service does not run. It stops with an error code. The service
+also opens `events.log` and `service.log` only if they are plain files (not links).
+
 Uninstall keeps the data folder. The settings and the log stay. Delete the folder by hand
 if you do not want them.
 
@@ -149,8 +168,8 @@ Authenticated users in `pipe_sddl`. Then only administrators see the alerts.
 
 | Test | Where it runs |
 |---|---|
-| Paths, profile list, ACL text, SDDL text, rules (`service.rs` unit tests) | Linux and Windows, `cargo test` |
-| Install, start, status Running, pipe answers, `stop` refused, stop, start, uninstall (`tests/winsvc.rs`) | Windows with administrator rights. `#[ignore]`: run with `--ignored`. CI does this on `windows-latest`. |
+| Paths, profile list, ACL text, owner text, backup name, link checks, SDDL text, rules (`service.rs` unit tests) | Linux and Windows, `cargo test` |
+| Install (with a planted old data folder), start, status Running, pipe answers, `stop` refused, stop, start, uninstall (`tests/winsvc.rs`) | Windows with administrator rights. `#[ignore]`: run with `--ignored`. CI does this on `windows-latest`. |
 
 Run the Windows test by hand in an Administrator terminal:
 
@@ -159,6 +178,9 @@ cargo test -p wg-agent --test winsvc -- --ignored --test-threads=1
 ```
 
 ## What to check on a real system
+
+0. Make `%ProgramData%\Waregone` as a normal user, then install. Make sure that the old folder
+   is renamed and the new folder is owned by Administrators.
 
 1. Install, reboot, and make sure the service runs before login.
 2. Log in as a normal user. Run `wg-agent status`. Make sure that you see the service.
