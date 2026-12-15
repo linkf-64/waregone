@@ -90,9 +90,21 @@ jobs:
       - uses: dtolnay/rust-toolchain@nightly
         with:
           components: rust-src
-      - name: LLVM for bpf-linker
-        run: sudo apt-get update && sudo apt-get install -y --no-install-recommends llvm-dev libclang-dev
-      - run: cargo install bpf-linker --locked
+      - name: LLVM and bpf-linker
+        # bpf-linker 0.13 links LLVM 21, 22 or 23. Use the newest one that Ubuntu has.
+        run: |
+          sudo apt-get update
+          for v in 23 22 21; do
+            if apt-cache show "llvm-$v-dev" >/dev/null 2>&1; then llvm=$v; break; fi
+          done
+          [ -n "$llvm" ] || { echo "no LLVM 21, 22 or 23 package"; exit 1; }
+          sudo apt-get install -y --no-install-recommends "llvm-$llvm-dev" "libpolly-$llvm-dev" zlib1g-dev libzstd-dev || \
+            sudo apt-get install -y --no-install-recommends "llvm-$llvm-dev" zlib1g-dev libzstd-dev
+          echo "LLVM_SYS_${llvm}0_PREFIX=/usr/lib/llvm-$llvm" >> "$GITHUB_ENV"
+          echo "LLVM_SYS_${llvm}1_PREFIX=/usr/lib/llvm-$llvm" >> "$GITHUB_ENV"
+          echo "using LLVM $llvm"
+          LLVM_SYS_${llvm}0_PREFIX=/usr/lib/llvm-$llvm LLVM_SYS_${llvm}1_PREFIX=/usr/lib/llvm-$llvm \
+            cargo install bpf-linker@0.13.0 --locked --no-default-features --features "llvm-$llvm"
       - run: scripts/build-ebpf.sh
       - uses: Swatinem/rust-cache@v2
         with:
