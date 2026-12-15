@@ -3,6 +3,7 @@
 # Jobs:
 #   rust         fmt, clippy (warnings are errors), tests; Linux and Windows
 #   rust-msrv    the minimum Rust version (rust/Cargo.toml rust-version) still builds
+#   ebpf         optional (continue-on-error): eBPF object build and loader clippy
 #   python       the Python tests without the Rust binaries; oldest and newest Python
 #   integration  release build of the Rust binaries, then all Python tests (parity with
 #                the Rust scanner, the hybrid scan, quarantine, the real agent)
@@ -74,6 +75,31 @@ jobs:
         with:
           workspaces: rust
       - run: cargo check --all-targets
+
+  ebpf:
+    # Optional: not required for merge. Builds the eBPF object (nightly + bpf-linker) and
+    # checks the loader. It cannot load programs (no root test here).
+    name: eBPF sensor (optional)
+    runs-on: ubuntu-latest
+    continue-on-error: true
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@stable
+        with:
+          components: clippy
+      - uses: dtolnay/rust-toolchain@nightly
+        with:
+          components: rust-src
+      - name: LLVM for bpf-linker
+        run: sudo apt-get update && sudo apt-get install -y --no-install-recommends llvm-dev libclang-dev
+      - run: cargo install bpf-linker --locked
+      - run: scripts/build-ebpf.sh
+      - uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: rust
+      - name: Clippy with the ebpf feature
+        working-directory: rust
+        run: cargo +stable clippy -p wg-guard --all-targets --features ebpf -- -D warnings
 
   python:
     name: Python ${{ matrix.python }} (${{ matrix.os }})
