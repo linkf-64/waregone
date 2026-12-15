@@ -188,6 +188,18 @@ fn do_install(mgr: &ServiceManager, undo: &mut Undo) -> Result<(), String> {
     fresh_data_dir(&data, undo)?;
     icacls_args(owner_args(&data))?;
     icacls(&data, FolderAccess::UsersRead)?;
+    // Before the lock, the new folder had the rights of %ProgramData%, where users can
+    // add files. Make sure that nobody put a file or a link in it in that short time.
+    let planted = std::fs::read_dir(&data)
+        .map_err(|e| format!("{}: {e}", data.display()))?
+        .next()
+        .is_some();
+    if planted {
+        return Err(format!(
+            "{} is not empty after the lock. Another user changed it during the install.",
+            data.display()
+        ));
+    }
     std::fs::create_dir(&quarantine).map_err(|e| format!("{}: {e}", quarantine.display()))?;
     icacls(&quarantine, FolderAccess::AdminOnly)?;
 
