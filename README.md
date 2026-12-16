@@ -131,6 +131,13 @@ QT_QPA_PLATFORM=offscreen .venv/bin/python -m pytest -q
 - The work areas and their APIs are in [docs/INTERFACES.md](docs/INTERFACES.md).
 - To add CLI commands, add a module in `waregone/commands/`.
 
+## How this project was made
+
+The author made Waregone together with Claude, an AI model. Claude wrote most of the code. The
+chat history is in [docs/CHAT-HISTORY.md](docs/CHAT-HISTORY.md).
+
+To report a security problem, refer to [SECURITY.md](SECURITY.md).
+
 ## Licence
 
 Waregone is free software: GPL-3.0-or-later. Refer to [LICENSE](LICENSE). Parts from other
