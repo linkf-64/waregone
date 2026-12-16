@@ -13,6 +13,7 @@ from .. import backend, dialogs
 from ..settings import Settings
 from ..widgets import Page, heading, muted
 from ..workers import Worker, start_worker
+from .dashboard import last_update, update_label, update_time
 
 THEMES = ["system", "light", "dark"]
 
@@ -58,6 +59,12 @@ class SettingsPage(Page):
         self.engine.addItem("Automatic (Rust scanner when available)", "auto")
         self.engine.addItem("Python only", "python")
         form.addRow("Scan engine", self.engine)
+        self.jobs = QSpinBox()
+        self.jobs.setRange(0, 64)
+        self.jobs.setSpecialValueText("Automatic")
+        self.jobs.setToolTip("Use one worker to reduce memory use on large scans.")
+        self.engine.currentIndexChanged.connect(lambda: self.jobs.setEnabled(self.engine.currentData() == "auto"))
+        form.addRow("Rust scan workers", self.jobs)
         krow = QHBoxLayout()
         self.vt_key = QLineEdit()
         self.vt_key.setEchoMode(QLineEdit.EchoMode.Password)
@@ -79,7 +86,11 @@ class SettingsPage(Page):
         self.update_log = QPlainTextEdit()
         self.update_log.setReadOnly(True)
         self.update_log.setMaximumHeight(140)
-        lay.addWidget(self.update_btn)
+        self.details_btn = QPushButton("Last update details")
+        update_row = QHBoxLayout()
+        update_row.addWidget(self.update_btn)
+        update_row.addWidget(self.details_btn)
+        lay.addLayout(update_row)
         lay.addWidget(self.update_log)
         lay.addStretch(1)
 
@@ -88,6 +99,7 @@ class SettingsPage(Page):
             QLineEdit.EchoMode.Normal if on else QLineEdit.EchoMode.Password))
         self.save_btn.clicked.connect(self.save)
         self.update_btn.clicked.connect(self.update_signatures)
+        self.details_btn.clicked.connect(self.show_update_details)
         self.theme.currentTextChanged.connect(self.theme_changed.emit)
         self.refresh()
 
@@ -99,12 +111,14 @@ class SettingsPage(Page):
         self.threshold.setValue(int(s.get("threshold")))
         i = self.engine.findData(str(s.get("scan_engine")))
         self.engine.setCurrentIndex(max(i, 0))
+        self.jobs.setValue(s.rust_jobs)
         self.vt_key.setText(str(s.get("vt_api_key") or ""))
         self.theme.blockSignals(True)
         self.theme.setCurrentText(str(s.get("theme")))
         self.theme.blockSignals(False)
         ok = backend.update_signatures() is not None
         self.update_btn.setEnabled(ok and self._worker is None)
+        self.details_btn.setEnabled(ok and self._worker is None)
         self.update_btn.setToolTip("" if ok else "Not available in this build (waregone.detect.updates).")
 
     def _browse_vault(self) -> None:
@@ -118,10 +132,23 @@ class SettingsPage(Page):
         self.settings.set("vault", self.vault.text().strip())
         self.settings.set("threshold", self.threshold.value())
         self.settings.set("scan_engine", self.engine.currentData())
+        self.settings.set("rust_jobs", self.jobs.value())
         self.settings.set("vt_api_key", self.vt_key.text().strip())
         self.settings.set("theme", self.theme.currentText())
         if old_vault != self.vault.text().strip():
             self.vault_changed.emit()
+
+    def show_update_details(self) -> None:
+        """Show the saved result without starting a download."""
+        status = last_update()
+        if not status:
+            self.update_log.setPlainText("No update record available.")
+            return
+        lines = [update_label(status),
+                 f"Last attempt: {update_time(status.get('attempt'))}",
+                 f"Last success: {update_time(status.get('success'))}"]
+        lines.extend(f"Error: {error}" for error in status["errors"])
+        self.update_log.setPlainText("\n".join(lines))
 
     def update_signatures(self) -> bool:
         """Run the signature update in a worker. Returns False if it did not start."""
@@ -129,6 +156,7 @@ class SettingsPage(Page):
         if fn is None or self._worker is not None:
             return False
         self.update_btn.setEnabled(False)
+        self.details_btn.setEnabled(False)
         self.update_log.clear()
 
         def task(ctx):
@@ -136,8 +164,9 @@ class SettingsPage(Page):
 
         def done(res):
             res = res or {}
+            label = update_label(res)
             self.update_log.appendPlainText(
-                f"Done. Rules: {res.get('rules', 0)}, hashes: {res.get('hashes', 0)}.")
+                f"{label}. Installed rules: {res.get('rules', 0)}, hashes: {res.get('hashes', 0)}.")
             for e in res.get("errors", []):
                 self.update_log.appendPlainText(f"Error: {e}")
 
@@ -149,6 +178,7 @@ class SettingsPage(Page):
     def _idle(self) -> None:
         self._worker = None
         self.update_btn.setEnabled(backend.update_signatures() is not None)
+        self.details_btn.setEnabled(self.update_btn.isEnabled())
         self.signatures_changed.emit()
 
     def shutdown(self) -> None:

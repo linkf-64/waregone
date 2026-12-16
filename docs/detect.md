@@ -145,6 +145,8 @@ Run `waregone update`. Waregone downloads to `$WAREGONE_HOME/signatures/`:
 The scanner loads the bundled signatures and this folder.
 Rule files without a `score` get 40 points when they match.
 The update replaces files in an atomic way. If all downloads fail, old data stays.
+The JSON field `outcome` shows `success`, `partial` or `failed`.
+A failed update returns exit code 1 even if old signatures exist. A partial update returns 0 and lists the errors.
 
 Sources are strings. Use `--source` more than once, or write one source on each line in
 `$WAREGONE_HOME/sources.txt`.

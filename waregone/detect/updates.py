@@ -165,9 +165,14 @@ def parse_loldrivers(data: bytes) -> dict[str, str]:
             continue
         cat = str(e.get("Category") or "vulnerable driver").strip().lower()
         tags = e.get("Tags") or []
-        name = str(tags[0]) if tags else str(e.get("Id", "driver"))
-        for smp in e.get("KnownVulnerableSamples") or []:
-            h = str((smp or {}).get("SHA256") or "").strip().lower()
+        name = str(tags[0]) if isinstance(tags, list) and tags else str(e.get("Id", "driver"))
+        samples = e.get("KnownVulnerableSamples")
+        if not isinstance(samples, list):
+            continue
+        for smp in samples:
+            if not isinstance(smp, dict):
+                continue
+            h = str(smp.get("SHA256") or "").strip().lower()
             if _HEX64.fullmatch(h):
                 out.setdefault(h, f"{cat}: {name}")
     return out
@@ -208,10 +213,10 @@ def update_status(dest: Path) -> dict:
     return status
 
 
-def _save_status(dest: Path, errors: list[str]) -> None:
+def _save_status(dest: Path, errors: list[str], outcome: str) -> None:
     now = time.time()
     good = update_status(dest).get("success") if errors else now
-    status = {"attempt": now, "success": good, "errors": errors}
+    status = {"attempt": now, "success": good, "errors": errors, "outcome": outcome}
     with tempfile.NamedTemporaryFile(dir=dest, delete=False, mode="w", encoding="utf-8") as tmp:
         json.dump(status, tmp)
     try:
@@ -228,9 +233,9 @@ def update_signatures(dest: Path | None = None, sources: list[str] | None = None
     try:
         result = _install_signatures(dest, sources, progress)
     except OSError as exc:
-        _save_status(dest, [str(exc)])
+        _save_status(dest, [str(exc)], "failed")
         raise
-    _save_status(dest, result["errors"])
+    _save_status(dest, result["errors"], result["outcome"])
     return result
 
 
@@ -247,11 +252,8 @@ def _install_signatures(dest: Path, sources: list[str] | None,
     dropped: list[str] = []
     new_hashes: dict[str, str] = {}
     new_drivers: dict[str, str] = {}
-    drivers_ok = False
     new_rules: dict[str, bytes] = {}      # file name -> content
     failed_prefixes: list[str] = []
-    rules_attempted = False
-    hashes_ok = False
 
     for src in load_sources(sources):
         kind, raw_url = _parse_source(src)
@@ -278,8 +280,10 @@ def _install_signatures(dest: Path, sources: list[str] | None,
             except UpdateError as e:
                 errors.append(f"{shown}: {e}")
                 continue
+            if not found:
+                errors.append(f"{shown}: no valid driver hashes found")
+                continue
             new_drivers.update(found)
-            drivers_ok = True
             say(f"  {len(found)} driver hashes")
             continue
         if kind == "hashes":
@@ -288,12 +292,11 @@ def _install_signatures(dest: Path, sources: list[str] | None,
             label = "MalwareBazaar" if label.endswith("abuse.ch") else label
             for h in hs:
                 new_hashes.setdefault(h, label)
-            hashes_ok = True
             say(f"  {len(hs)} hashes")
             if not hs:
                 errors.append(f"{shown}: no SHA-256 hashes found")
             continue
-        rules_attempted = True
+        errors_before = len(errors)
         files: dict[str, bytes] = {}
         if kind == "yara":
             files[Path(urlparse(url).path).name or "rules.yar"] = data
@@ -307,8 +310,8 @@ def _install_signatures(dest: Path, sources: list[str] | None,
                             errors.append(f"{shown}: skipped {info.filename} (too large or too many files)")
                             continue
                         files[Path(info.filename).name] = zf.read(info)
-            except zipfile.BadZipFile:
-                errors.append(f"{shown}: not a zip file")
+            except (zipfile.BadZipFile, RuntimeError, NotImplementedError):
+                errors.append(f"{shown}: unreadable rule archive")
                 failed_prefixes.append(prefix)
                 continue
         if not files:
@@ -330,31 +333,27 @@ def _install_signatures(dest: Path, sources: list[str] | None,
                     new_rules[final] = content
         finally:
             shutil.rmtree(tmp_dir, ignore_errors=True)
+        if len(errors) > errors_before:
+            failed_prefixes.append(prefix)
         say(f"  {len(files)} rule files, {len(dropped)} dropped so far")
 
     # hashes: merge with the old list, then replace atomically
     hash_file = dest / "hashes.txt"
     merged = _read_hash_file(hash_file)
-    n_before = len(merged)
-    if hashes_ok:
+    if new_hashes:
         merged.update(new_hashes)
-        tmp = dest / "hashes.txt.tmp"
-        with open(tmp, "w", encoding="utf-8") as fh:
-            fh.write("# Downloaded by waregone update. Format: sha256 name\n")
-            for h, name in merged.items():
-                fh.write(f"{h} {name}\n")
-        os.replace(tmp, hash_file)
-    n_hashes = len(merged) if (hashes_ok or n_before) else 0
+        _write_hash_file(hash_file, merged, "# Downloaded by waregone update. Format: sha256 name\n")
+    n_hashes = len(merged)
 
     drv_file = dest / "vulnerable_drivers.txt"
     drv = _read_hash_file(drv_file)
-    if drivers_ok:
+    if new_drivers:
         drv.update(new_drivers)
         _write_hash_file(drv_file, drv, "# Downloaded by waregone update from LOLDrivers. Format: sha256 category: name\n")
 
     # rules: build a new folder, then swap
     rules_dir = dest / "rules"
-    if rules_attempted and (new_rules or not rules_dir.exists()):
+    if new_rules:
         new_dir = dest / "rules.new"
         old_dir = dest / "rules.old"
         shutil.rmtree(new_dir, ignore_errors=True)
@@ -364,11 +363,20 @@ def _install_signatures(dest: Path, sources: list[str] | None,
             (new_dir / name).write_bytes(content)
         if rules_dir.is_dir():  # carry over files of sources that failed to download
             for p in rules_dir.glob("*.yar"):
-                if any(p.name.startswith(pf + "_") for pf in failed_prefixes):
+                if p.name not in new_rules and any(p.name.startswith(pf + "_") for pf in failed_prefixes):
                     shutil.copy2(p, new_dir / p.name)
             os.replace(rules_dir, old_dir)
-        os.replace(new_dir, rules_dir)
+        try:
+            os.replace(new_dir, rules_dir)
+        except OSError:
+            if old_dir.exists():
+                os.replace(old_dir, rules_dir)
+            raise
         shutil.rmtree(old_dir, ignore_errors=True)
     n_rules = len(list(rules_dir.glob("*.yar"))) if rules_dir.is_dir() else 0
-    say(f"Done: {n_rules} rule files, {n_hashes} hashes, {len(drv)} driver hashes, {len(errors)} problems")
-    return {"rules": n_rules, "hashes": n_hashes, "drivers": len(drv), "errors": errors, "dropped": dropped}
+    # Existing data can survive a failed update. Only this attempt counts here.
+    outcome = "success"
+    if errors:
+        outcome = "partial" if new_hashes or new_drivers or new_rules else "failed"
+    say(f"Update {outcome}: {n_rules} rule files, {n_hashes} hashes, {len(drv)} driver hashes, {len(errors)} problems")
+    return {"outcome": outcome, "rules": n_rules, "hashes": n_hashes, "drivers": len(drv), "errors": errors, "dropped": dropped}

@@ -26,4 +26,4 @@ def run_update(args) -> int:
     else:
         for e in res["errors"]:
             print(f"warning: {e}", file=sys.stderr)
-    return 1 if res["errors"] and not (res["rules"] or res["hashes"]) else 0
+    return 1 if res.get("outcome") == "failed" else 0

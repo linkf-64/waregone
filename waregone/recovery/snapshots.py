@@ -496,6 +496,12 @@ def restore_from_snapshot(snap: Snapshot, rel_path: Path, out_dir: Path, *,
     Symbolic links are skipped. Existing output files are not overwritten: they get a
     numeric suffix. Returns the list of files written.
     """
+    return restore_with_report(snap, rel_path, out_dir, cancelled=cancelled, on_issue=log.warning)
+
+
+def restore_with_report(snap: Snapshot, rel_path: Path, out_dir: Path, *,
+                        cancelled: Callable[[], bool], on_issue: Callable[[str], None]) -> list[Path]:
+    """Restore readable files and report each skipped entry or failed copy."""
     rel = _safe_rel(rel_path)
     root = Path(snap.root)
     if not root.is_dir():
@@ -516,10 +522,20 @@ def restore_from_snapshot(snap: Snapshot, rel_path: Path, out_dir: Path, *,
     def _copy(s: Path, d: Path) -> None:
         d.parent.mkdir(parents=True, exist_ok=True)
         target, i = d, 1
-        while target.exists():
-            target = d.with_name(f"{d.name}.{i}")
-            i += 1
-        shutil.copyfile(s, target)
+        with s.open("rb") as source:
+            while True:
+                try:
+                    output = target.open("xb")
+                    break
+                except FileExistsError:
+                    target = d.with_name(f"{d.name}.{i}")
+                    i += 1
+            try:
+                with output:
+                    shutil.copyfileobj(source, output)
+            except OSError:
+                target.unlink(missing_ok=True)
+                raise
         try:
             shutil.copystat(s, target)
         except OSError:
@@ -532,18 +548,26 @@ def restore_from_snapshot(snap: Snapshot, rel_path: Path, out_dir: Path, *,
         if not cancelled():
             _copy(src, out_dir / rel)
     else:
-        for dirpath, dirnames, filenames in os.walk(src, followlinks=False):
+        def walk_error(exc: OSError) -> None:
+            on_issue(f"Cannot read folder: {exc}")
+
+        for dirpath, dirnames, filenames in os.walk(src, onerror=walk_error, followlinks=False):
             if cancelled():
                 return written
-            dirnames[:] = [d for d in dirnames if not (Path(dirpath) / d).is_symlink()]
+            for name in dirnames.copy():
+                folder = Path(dirpath) / name
+                if folder.is_symlink():
+                    dirnames.remove(name)
+                    on_issue(f"Skipped symbolic link: {folder}")
             for fn in filenames:
                 if cancelled():
                     return written
                 s = Path(dirpath) / fn
                 if s.is_symlink() or not s.is_file():
+                    on_issue(f"Skipped entry: {s}")
                     continue
                 try:
                     _copy(s, out_dir / rel / s.relative_to(src))
                 except OSError as e:
-                    log.warning("could not copy %s: %s", s, e)
+                    on_issue(f"Could not copy {s}: {e}")
     return written

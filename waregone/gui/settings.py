@@ -14,6 +14,11 @@ def waregone_home() -> Path:
     return Path(env) if env else Path.home() / ".waregone"
 
 
+HISTORY_LIMIT = 20
+HISTORY_FIELDS = ("started_at", "time", "result", "engine", "scanned", "threats",
+                  "errors", "partial", "rule_errors")
+
+
 class Settings:
     """Small JSON-backed key/value store. Every ``set`` is saved at once."""
 
@@ -21,6 +26,7 @@ class Settings:
         "vault": "",
         "threshold": 50,
         "scan_engine": "auto",
+        "rust_jobs": 0,
         "vt_api_key": "",
         "theme": "system",
         "watch_paths": [],
@@ -29,6 +35,8 @@ class Settings:
         "auto_quarantine": False,
         "minimize_to_tray": True,
         "last_scan": None,
+        "scan_history": [],
+        "keep_history": True,
     }
 
     def __init__(self, path: Path | None = None) -> None:
@@ -45,6 +53,12 @@ class Settings:
             for key, value in raw.items():
                 if key in self.DEFAULTS:
                     self._data[key] = value
+            if not isinstance(self._data["keep_history"], bool):
+                self._data["keep_history"] = False
+            if not isinstance(self._data["last_scan"], dict):
+                self._data["last_scan"] = None
+            if "scan_history" not in raw and isinstance(raw.get("last_scan"), dict):
+                self._data["scan_history"] = [raw["last_scan"]]
 
     def get(self, key: str) -> Any:
         """Return the value for ``key`` (the default if unset)."""
@@ -54,10 +68,41 @@ class Settings:
         """Set ``key`` and save the file."""
         if key not in self.DEFAULTS:
             raise KeyError(key)
+        if key == "last_scan" and isinstance(value, dict) and self.get("keep_history"):
+            # A retry updates the original scan instead of adding a second scan.
+            entry = {name: value[name] for name in HISTORY_FIELDS if name in value}
+            history = self.history()
+            if entry.get("started_at"):
+                history = [row for row in history if row.get("started_at") != entry["started_at"]]
+            self._data["scan_history"] = [entry, *history][:HISTORY_LIMIT]
         self._data[key] = value
         self.save()
 
-    def save(self) -> None:
+    @property
+    def rust_jobs(self) -> int:
+        jobs = self.get("rust_jobs")
+        return jobs if type(jobs) is int and 0 <= jobs <= 64 else 0
+
+    def history(self) -> list[dict]:
+        """Return recent summaries newest first, including the old single-scan format."""
+        rows = self.get("scan_history")
+        if not isinstance(rows, list):
+            rows = []
+        return [row for row in rows[:HISTORY_LIMIT] if isinstance(row, dict)]
+
+    def change_history(self, *, keep: bool | None = None) -> bool:
+        """Clear the history or change retention, reverting if the write fails."""
+        original = self._data
+        if keep is None:
+            self._data = {**original, "last_scan": None, "scan_history": []}
+        else:
+            self._data = {**original, "keep_history": keep}
+        if self.save():
+            return True
+        self._data = original
+        return False
+
+    def save(self) -> bool:
         """Write the file atomically. The file may hold an API key, so limit its mode."""
         try:
             self.path.parent.mkdir(parents=True, exist_ok=True)
@@ -73,13 +118,13 @@ class Settings:
             for i in range(5):                 # a virus scanner may hold the target for a moment
                 try:
                     os.replace(tmp, self.path)
-                    break
+                    return True
                 except PermissionError:
                     if i == 4:
                         raise
                     time.sleep(0.05 * (i + 1))
         except OSError:
-            pass  # settings are a convenience; never crash the UI for them
+            return False
 
     @property
     def vault(self) -> Path:

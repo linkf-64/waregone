@@ -9,6 +9,7 @@ from pathlib import Path
 from PySide6.QtCore import Signal
 from PySide6.QtWidgets import QGridLayout, QHBoxLayout, QPushButton, QVBoxLayout
 
+from .history import ScanHistory
 from .. import dialogs
 from ..settings import Settings
 from ..widgets import Page, card, heading, muted
@@ -36,20 +37,34 @@ def _hash_count(files: tuple[tuple[Path, int, int], ...]) -> int:
     return len(hashes)
 
 
-def _local_time(timestamp: float | None) -> str:
+def update_time(timestamp: float | None) -> str:
     try:
         return time.strftime("%Y-%m-%d %H:%M", time.localtime(timestamp)) if timestamp else "unknown"
     except (TypeError, ValueError, OverflowError, OSError):
         return "unknown"
 
 
+def last_update() -> dict:
+    """Load a saved update even after a restart, if this build has the updater."""
+    try:
+        from waregone.detect.updates import update_status, user_signature_dir
+    except ImportError:
+        return {}
+    return update_status(user_signature_dir())
+
+
+def update_label(status: dict) -> str:
+    outcome = status.get("outcome")
+    if outcome == "partial":
+        return "Partial update"
+    if outcome == "failed":
+        return "Update failed"
+    return "Update with errors" if status.get("errors") else "Update complete"
+
+
 def signature_info() -> tuple[str, str]:
     """Count installed signatures and distinguish the latest attempt from success."""
     from waregone import scanner
-    try:
-        from waregone.detect.updates import update_status
-    except ImportError:
-        update_status = None
 
     user = scanner.user_signature_dir()
     files = []
@@ -63,14 +78,15 @@ def signature_info() -> tuple[str, str]:
         files.append((path, stat.st_mtime_ns, stat.st_size))
     rules = sum(1 for folder in (scanner.DEFAULT_RULES, user / "rules")
                 for path in folder.glob("*.yar") if path.is_file())
-    status = update_status(user) if update_status else {}
+    status = last_update()
     good = status.get("success")
-    detail = [f"YARA {'on' if scanner.yara else 'off'}. Last success: {_local_time(good)}."]
+    detail = [f"YARA {'on' if scanner.yara else 'off'}. Last success: {update_time(good)}."]
     if isinstance(good, (float, int)) and time.time() - good > 7 * 86400:
         detail.append("Update overdue (over 7 days).")
     if status.get("errors"):
         errors = status["errors"]
-        detail.append(f"Last attempt: {_local_time(status.get('attempt'))}. "
+        label = update_label(status)
+        detail.append(f"{label}: {update_time(status.get('attempt'))}. "
                       f"{len(errors)} error(s): {str(errors[0])[:150]}")
     return f"{_hash_count(tuple(files))} hashes, {rules} rule files", " ".join(detail)
 
@@ -104,12 +120,21 @@ class DashboardPage(Page):
         self.folder_btn.setObjectName("big")
         row.addWidget(self.quick_btn)
         row.addWidget(self.folder_btn)
+        self.history_btn = QPushButton("Scan history")
+        self.history_btn.clicked.connect(self.open_history)
+        row.addWidget(self.history_btn)
         row.addStretch(1)
         lay.addLayout(row)
         lay.addWidget(muted("Quick scan checks Downloads, Desktop, Documents and the temp folder."))
         lay.addStretch(1)
         self.quick_btn.clicked.connect(self.quick_scan)
         self.folder_btn.clicked.connect(self.scan_folder)
+
+    def open_history(self) -> None:
+        history = ScanHistory(self.settings, self)
+        history.exec()
+        history.deleteLater()
+        self.refresh_scan()
 
     def quick_scan(self) -> None:
         """Request a scan of the standard user folders."""
@@ -129,6 +154,7 @@ class DashboardPage(Page):
         """Disable the scan buttons while a scan runs."""
         self.quick_btn.setEnabled(not busy)
         self.folder_btn.setEnabled(not busy)
+        self.history_btn.setEnabled(not busy)
 
     def refresh(self, protection: str = "Off", protection_detail: str = "",  # type: ignore[override]
                 agent: tuple[str, str] = ("Not running", "")) -> None:
@@ -137,6 +163,21 @@ class DashboardPage(Page):
         self.d_prot.setText(protection_detail)
         self.v_agent.setText(agent[0])
         self.d_agent.setText(agent[1])
+        self.refresh_scan()
+        try:
+            from waregone.quarantine import Quarantine
+
+            n = sum(1 for _ in Quarantine(self.settings.vault).list())
+            self.v_quar.setText(f"{n} item(s)")
+            self.d_quar.setText(str(self.settings.vault))
+        except OSError as exc:
+            self.v_quar.setText("Unavailable")
+            self.d_quar.setText(str(exc))
+        summary, detail = signature_info()
+        self.v_sig.setText(summary)
+        self.d_sig.setText(detail)
+
+    def refresh_scan(self) -> None:
         last = self.settings.get("last_scan")
         if last:
             incomplete = not last.get("complete", True) or last.get("errors") or last.get("partial")
@@ -152,15 +193,3 @@ class DashboardPage(Page):
         else:
             self.v_scan.setText("Never")
             self.d_scan.setText("Run a quick scan to check this computer.")
-        try:
-            from waregone.quarantine import Quarantine
-
-            n = sum(1 for _ in Quarantine(self.settings.vault).list())
-            self.v_quar.setText(f"{n} item(s)")
-            self.d_quar.setText(str(self.settings.vault))
-        except OSError as exc:
-            self.v_quar.setText("Unavailable")
-            self.d_quar.setText(str(exc))
-        summary, detail = signature_info()
-        self.v_sig.setText(summary)
-        self.d_sig.setText(detail)

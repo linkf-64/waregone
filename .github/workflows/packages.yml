@@ -160,17 +160,11 @@ jobs:
         with:
           pattern: waregone-*
           path: files
-          merge-multiple: true
+          merge-multiple: false
       - name: Check the version and collect installers
         env:
           TAG: ${{ github.ref_name }}
-        run: |
-          grep -q "^version = \"${TAG#v}\"" pyproject.toml || { echo "the tag and the version differ"; exit 1; }
-          mkdir out
-          find files -type f \( -name '*.deb' -o -name '*.pkg.tar.zst' -o -name '*.msi' \) -exec mv -t out {} +
-          cd out
-          [ "$(ls | wc -l)" = 3 ] || { ls; echo "expected 3 installers"; exit 1; }
-          sha256sum * > SHA256SUMS
+        run: python3 packaging/stage_release.py "$TAG"
       - name: Attest all three installers
         id: provenance
         uses: actions/attest-build-provenance@977bb373ede98d70efdf65b84cb5f73e068dcc2a # v3

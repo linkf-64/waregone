@@ -140,3 +140,13 @@ def test_cli_update(home, fake_net, capsys):
     rc = main(["update", "--source", "hashes:https://h.example/l.txt", "--json"])
     out = json.loads(capsys.readouterr().out)
     assert rc == 0 and out["hashes"] == 1
+
+
+def test_cli_failed_update_with_cached_hashes(home, fake_net, capsys):
+    url = "https://h.example/cached.txt"
+    fake_net[url] = H1.encode()
+    update_signatures(sources=[url])
+    fake_net[url] = updates.UpdateError("offline")
+    assert main(["update", "--source", url, "--json"]) == 1
+    result = json.loads(capsys.readouterr().out)
+    assert result["outcome"] == "failed" and result["hashes"] == 1

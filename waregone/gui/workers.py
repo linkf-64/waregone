@@ -93,13 +93,14 @@ def shutdown_workers(timeout_ms: int = 5000) -> None:
 
 
 def scan_task(paths: list[Path], threshold: int, exclude: tuple[Path, ...] = (),
-              engine: str = "auto", *, retry: bool = False,
-              partial_limit: int = 100) -> Callable[[TaskContext], dict]:
+              engine: str = "auto", *, jobs: int = 0, retry: bool = False,
+              partial_limit: int = 100, on_overflow: Callable | None = None) -> Callable[[TaskContext], dict]:
     """Build a task function that scans files and folders.
 
     ``engine``: "auto" uses the Rust scanner ``wg`` when it is available (Python still does
     the deep analysis and ClamAV/VirusTotal), "python" uses only Python.
-    Non-clean findings and a sample of partial clean results are sent with ``ctx.item``. The result is a summary dict.
+    Send non-clean findings and a limited sample of partial clean results to the table.
+    Stream any additional partial results to ``on_overflow`` for the full report.
     """
 
     def run(ctx: TaskContext) -> dict:
@@ -124,6 +125,8 @@ def scan_task(paths: list[Path], threshold: int, exclude: tuple[Path, ...] = (),
                 if f.partial and summary["partial_rows"] < partial_limit:
                     summary["partial_rows"] += 1
                     ctx.item(f)
+                elif f.partial and on_overflow is not None:
+                    on_overflow(f)
             else:
                 if f.verdict in ("malicious", "suspicious"):
                     summary["threats"] += 1
@@ -142,7 +145,7 @@ def scan_task(paths: list[Path], threshold: int, exclude: tuple[Path, ...] = (),
             from waregone import rust_engine
             wg = rust_engine.find_wg()
             if wg is not None:
-                hybrid = rust_engine.HybridScan(threshold, exclude, wg=wg, scanner=sc)
+                hybrid = rust_engine.HybridScan(threshold, exclude, wg=wg, scanner=sc, jobs=jobs)
 
         if hybrid is not None:
             summary["engine"] = "rust"
@@ -159,13 +162,12 @@ def scan_task(paths: list[Path], threshold: int, exclude: tuple[Path, ...] = (),
                     break
                 root = Path(root)
                 try:
-                    if root.is_file():
-                        handle(sc.scan_file(root))
-                    else:
-                        for f in sc.scan(root, exclude=exclude):
-                            handle(f)
-                            if ctx.cancelled:
-                                break
+                    # Scanner.scan also handles individual files. Its error findings keep
+                    # the row and the file count consistent across retries.
+                    for f in sc.scan(root, exclude=exclude):
+                        handle(f)
+                        if ctx.cancelled:
+                            break
                 except OSError as exc:  # FileNotFoundError is an OSError
                     summary["retry_paths"].append(str(root))
                     summary["errors"].append(f"{root}: {exc}")

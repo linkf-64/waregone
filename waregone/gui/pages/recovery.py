@@ -6,6 +6,8 @@ The encrypted originals are never changed.
 from __future__ import annotations
 
 import html
+from collections import Counter
+from datetime import datetime
 from pathlib import Path
 from types import SimpleNamespace
 from typing import Any
@@ -29,6 +31,26 @@ HONEST = ("Honest limits: strong ransomware (AES, RSA, ChaCha) cannot be decrypt
           "Do not pay. Keep the encrypted files.")
 BASIC_NOTICE = ("The advanced recovery module (waregone.recovery) is not available in this build. "
                 "Basic mode: family identification and repeating-key XOR recovery only.")
+
+
+def _finish(saved: int, issues: int) -> str:
+    if not saved:
+        return "No files recovered."
+    return "Recovery incomplete." if issues else "Done."
+
+
+def _decryption_result(results: list[dict], out: Path) -> tuple[list[str], str]:
+    """Show the difference between verified files, partial data and failed attempts."""
+    counts = Counter(item["status"] for item in results)
+    saved = counts["ok"] + counts["unverified"] + counts["partial"]
+    lines = [f"Saved {saved}/{len(results)} file(s) into {out}."]
+    if counts:
+        lines.append(", ".join(f"{key}: {count}" for key, count in sorted(counts.items())))
+    for item in results:
+        if item["status"] != "ok":
+            reason = f" ({item['error']})" if item.get("error") else ""
+            lines.append(f"{item['status']}: {item['file']}{reason}")
+    return lines, _finish(saved, len(results) - counts["ok"])
 
 
 def analyze_folder(enc: Path, api: SimpleNamespace | None) -> dict:
@@ -261,6 +283,11 @@ class RecoveryPage(Page):
         self.act_cancel.setEnabled(False)
         ctl.addWidget(self.act_progress, 1)
         ctl.addWidget(self.act_cancel)
+        self.save_log_btn = QPushButton("Save visible log...")
+        self.save_log_btn.setToolTip("Save the latest 5,000 lines of this session as a new text file.")
+        self.save_log_btn.setEnabled(False)
+        self.save_log_btn.clicked.connect(self.save_log)
+        ctl.addWidget(self.save_log_btn)
         lay.addLayout(ctl)
         self.log = QPlainTextEdit()
         self.log.setReadOnly(True)
@@ -315,8 +342,31 @@ class RecoveryPage(Page):
             return None
         return Path(self.out_edit.text().strip())
 
+    def save_log(self) -> bool:
+        """Export the visible recovery history to a new file; never replace a source or result."""
+        if self._worker or self.log.document().isEmpty():
+            return False
+        stamp = datetime.now().astimezone()
+        name = stamp.strftime("waregone-recovery-%Y%m%d-%H%M%S.txt")
+        dest = dialogs.save_file(self, "Save visible log as a new file", name, "Text (*.txt)")
+        if not dest:
+            return False
+        try:
+            with Path(dest).open("x", encoding="utf-8") as stream:
+                stream.write(f"Waregone recovery log · {stamp.isoformat(timespec='seconds')}\n")
+                stream.write("Current session, up to the latest 5,000 lines.\n\n")
+                stream.write(self.log.toPlainText() + "\n")
+        except FileExistsError:
+            dialogs.error(self, "Log export", "This file already exists. Choose a new file name.")
+            return False
+        except OSError as exc:
+            dialogs.error(self, "Log export", str(exc))
+            return False
+        return True
+
     def _set_action_busy(self, busy: bool) -> None:
         self.act_cancel.setEnabled(busy)
+        self.save_log_btn.setEnabled(not busy and not self.log.document().isEmpty())
         self.act_progress.setRange(0, 0 if busy else 1)
         if not busy:
             self._update_caps()
@@ -324,25 +374,27 @@ class RecoveryPage(Page):
             for b in (self.snap_btn, self.salvage_btn, self.break_btn):
                 b.setEnabled(False)
 
-    def _run_action(self, fn) -> bool:
+    def _run_action(self, fn, action: str) -> bool:
         if self._worker:
             return False
         self._set_action_busy(True)
+        self.log.appendPlainText(f"{datetime.now().astimezone().isoformat(timespec='seconds')} · {action}")
+        self.log.appendPlainText(f"Source: {self.enc_dir()}")
 
         def run(ctx: TaskContext):
-            lines = fn(ctx)
-            return lines, ctx.cancelled
+            lines, status = fn(ctx)
+            return lines, "Cancelled." if ctx.cancelled else status
 
         self._worker = start_worker(run, on_item=self.log.appendPlainText, on_done=self._on_action_done,
                                     on_error=lambda m: self.log.appendPlainText(f"FAILED: {m}"),
                                     on_finished=self._on_idle)
         return True
 
-    def _on_action_done(self, result: tuple[list[str], bool]) -> None:
-        lines, cancelled = result
+    def _on_action_done(self, result: tuple[list[str], str]) -> None:
+        lines, status = result
         for ln in lines or []:
             self.log.appendPlainText(str(ln))
-        self.log.appendPlainText("Cancelled." if cancelled else "Done.")
+        self.log.appendPlainText(status)
 
     def _cancel_action(self) -> None:
         if self._worker:
@@ -368,10 +420,21 @@ class RecoveryPage(Page):
 
         def task(ctx: TaskContext):
             ctx.item(f"Restoring {rel} from snapshot {getattr(snap, 'id', '?')} ...")
-            files = mod.restore_from_snapshot(snap, rel, out, cancelled=lambda: ctx.cancelled)
-            return [f"Restored {len(files)} file(s) into {out}"]
+            issues = 0
 
-        return self._run_action(task)
+            def report(message: str) -> None:
+                nonlocal issues
+                issues += 1
+                ctx.item(message)
+
+            if hasattr(mod, "restore_with_report"):
+                files = mod.restore_with_report(snap, rel, out, cancelled=lambda: ctx.cancelled,
+                                                on_issue=report)
+            else:
+                files = mod.restore_from_snapshot(snap, rel, out, cancelled=lambda: ctx.cancelled)
+            return [f"Restored {len(files)} file(s) into {out}. Issues: {issues}."], _finish(len(files), issues)
+
+        return self._run_action(task, "Snapshot restore")
 
     def salvage(self) -> bool:
         """Salvage every file of the encrypted folder into the output folder."""
@@ -381,18 +444,31 @@ class RecoveryPage(Page):
         enc, mod = self.enc_dir(), self._api.salvage
 
         def task(ctx: TaskContext):
-            n = 0
+            processed = saved = reports = failed = 0
             for p in iter_files(enc):
                 if ctx.cancelled:
                     break
-                sub = out / p.relative_to(enc).parent
-                r = mod.salvage_file(p, sub)
-                n += 1
-                ctx.item(f"{p.name}: {getattr(r, 'recovered_bytes', 0)}/{getattr(r, 'total_bytes', 0)} "
-                         f"bytes ({getattr(r, 'method', '?')})")
-            return [f"Processed {n} file(s). Output: {out}"]
+                rel = p.relative_to(enc)
+                processed += 1
+                try:
+                    result = mod.salvage_file(p, out / rel.parent)
+                except (OSError, ValueError) as exc:
+                    failed += 1
+                    ctx.item(f"Failed: {rel} ({exc})")
+                    continue
+                if result.method == "intact_ranges":
+                    reports += 1
+                    ctx.item(f"{rel}: range report only.")
+                elif result.method == "none":
+                    ctx.item(f"{rel}: no data recovered.")
+                else:
+                    saved += 1
+                    ctx.item(f"{rel}: {result.recovered_bytes}/{result.total_bytes} bytes ({result.method})")
+            summary = (f"Processed {processed} file(s). Output: {out}. Files with recovered data: {saved}. "
+                       f"Reports only: {reports}. No data: {processed - saved - reports - failed}. Failed: {failed}.")
+            return [summary], _finish(saved, processed - saved)
 
-        return self._run_action(task)
+        return self._run_action(task, "File salvage")
 
     def break_crypto(self) -> bool:
         """Find a weak key from an original+encrypted pair and decrypt the folder."""
@@ -417,18 +493,15 @@ class RecoveryPage(Page):
                     r = br.keystream_candidate(a, b)
                 if r is None:
                     return ["No weak scheme found. This looks like strong encryption: it cannot be "
-                            f"broken without the key. Check {ransomware.NO_MORE_RANSOM}"]
+                            f"broken without the key. Check {ransomware.NO_MORE_RANSOM}"], "No files recovered."
                 ctx.item(f"Found weak scheme: {getattr(r, 'method', '?')}"
                          + ("" if getattr(r, "verified", True) else " (unconfirmed)"))
                 if hasattr(br, "decrypt_files"):
                     res = br.decrypt_files(r, enc, out, ext, cancelled=lambda: ctx.cancelled)
-                    kept = [x for x in res if x.get("status") in ("ok", "unverified", "partial")]
-                    lines = [f"Decrypted {len(kept)}/{len(res)} file(s) into {out}."]
-                    lines += [f"{x['status']}: {x['file']}" for x in res
-                              if x.get("status") not in ("ok", "unverified")]
+                    lines, status = _decryption_result(res, out)
                     if getattr(r, "note", ""):
                         lines.append(r.note)
-                    return lines
+                    return lines, status
                 done = 0
                 for p in iter_files(enc):
                     if ctx.cancelled:
@@ -440,15 +513,13 @@ class RecoveryPage(Page):
                     dest.parent.mkdir(parents=True, exist_ok=True)
                     dest.write_bytes(r.decrypt(p.read_bytes()))
                     done += 1
-                return [f"Decrypted {done} file(s) into {out}. Open a few to check them."]
+                return [f"Decrypted {done} file(s) into {out}. Open a few to check them."], _finish(done, 0)
             key = ransomware.recover_xor_key(a, b)
             if key is None:
                 return ["No repeating XOR key found. This looks like strong encryption: it cannot be "
-                        f"decrypted without the key. Check {ransomware.NO_MORE_RANSOM}"]
+                        f"decrypted without the key. Check {ransomware.NO_MORE_RANSOM}"], "No files recovered."
             ctx.item(f"Recovered a {len(key)}-byte XOR key.")
             res = ransomware.decrypt_folder(key, enc, out, ext, cancelled=lambda: ctx.cancelled)
-            bad = [r["file"] for r in res if r["status"] == "mismatch"]
-            return [f"Decrypted {len(res) - len(bad)}/{len(res)} file(s) into {out}."] + \
-                   [f"Could not verify: {f}" for f in bad]
+            return _decryption_result(res, out)
 
-        return self._run_action(task)
+        return self._run_action(task, "File decryption")

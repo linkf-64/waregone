@@ -14,7 +14,8 @@ optdepends=('polkit: rootkit checks with administrator rights'
 options=(!strip !debug)
 
 package() {
-    cp -a "$WG_PKGROOT/." "$pkgdir/"
+    # The package uses fakeroot ownership, independent of the build user.
+    cp -a --no-preserve=ownership "$WG_PKGROOT/." "$pkgdir/"
     install -d "$pkgdir/usr/share/licenses"
     ln -s ../../lib/waregone/licenses "$pkgdir/usr/share/licenses/waregone"
 }

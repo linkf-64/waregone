@@ -42,6 +42,11 @@ The dashboard shows five cards.
 * Quarantine: number of items.
 * Signatures: distinct hashes, rule files, last successful update and recent errors. The dashboard warns you after seven days.
 
+**Scan history** shows up to 20 local summaries. A retry updates the original row.
+The history contains counts, times, results and the engine. It excludes file paths.
+**Export CSV** saves these summaries. **Clear history** also resets the last scan card.
+Clear the checkbox to pause history. The last scan card still updates.
+
 Two buttons start a scan.
 
 * **Quick scan** checks Downloads, Desktop, Documents and the temp folder. Folders that do not exist are skipped.
@@ -55,6 +60,8 @@ Two buttons start a scan.
 4. Watch the file count and the current file. Click **Cancel** to stop.
 
 The table shows each finding with its verdict colour, score, path and reasons.
+Enter part of a path or reason in the search box. The search ignores case and works with the verdict filter.
+The counter shows how many table rows match. Clear the search to see all rows for the selected verdict.
 The table shows up to 100 clean files with incomplete checks. The totals include all files.
 **View errors** lists file and rule errors. **Retry errors** checks failed paths again and keeps earlier threats.
 The dashboard shows **Scan incomplete** if checks failed or stopped early.
@@ -70,7 +77,8 @@ You can export the scan without a selection.
 
 * **Export JSON report...**: saves the list of results.
 * **Full JSON report...** adds the app and schema versions, targets, threshold, UTC times, engine, status, counts and errors.
-  The report states how many partial rows the table omitted.
+  The full report includes every partial result, even after the table reaches its limit.
+  `partial_rows_omitted` counts rows that the table omits. Search and verdict filters affect only the display.
 
 ### Quarantine
 
@@ -144,6 +152,9 @@ The application opens only `http` and `https` links.
 | Break weak crypto | You have one original file and its encrypted copy. |
 
 The application refuses an output folder that is the encrypted folder, inside it, or a parent of it.
+**Save visible log...** saves up to 5,000 lines from this session in a new text file.
+The log can contain file paths. Each action records its source, time and result.
+
 Recovery never changes the encrypted originals. **Cancel** stops recovery between files. Waregone keeps the files it already wrote.
 
 If the module `waregone.recovery` is missing, the page shows "not available in this build".
@@ -156,9 +167,12 @@ It breaks a repeating XOR key with the existing XOR recovery.
 | Setting | Meaning |
 |---|---|
 | Vault folder | Where quarantined files go. |
+| Rust scan workers | Automatic uses the default thread count. Select 1 to reduce memory use. |
 | Scan threshold | Default score for a malicious verdict. |
 | VirusTotal API key | Stored on your computer. The field is masked. This version does not send the key anywhere. |
 | Theme | light, dark or system. |
+
+**Last update details** shows the last attempt, last success and any errors after a restart.
 
 The button **Update signatures** downloads new signatures with `waregone.detect.updates.update_signatures`.
 If that module does not exist, the button is off.

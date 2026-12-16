@@ -64,11 +64,12 @@ class HybridScan:
     """
 
     def __init__(self, threshold: int = 50, exclude: tuple[Path, ...] = (), *,
-                 wg: Path | None = None, scanner: Scanner | None = None) -> None:
+                 wg: Path | None = None, scanner: Scanner | None = None, jobs: int = 0) -> None:
         self.wg = wg or find_wg()
         if self.wg is None:
             raise FileNotFoundError("the Rust scanner wg is not available")
         self.threshold = threshold
+        self.jobs = jobs
         self.exclude = tuple(Path(e) for e in exclude)
         self.scanner = scanner or Scanner(threshold=threshold)
         self.errors: list[str] = []
@@ -82,6 +83,8 @@ class HybridScan:
         # use them too: --no-clamav (and no --vt).
         cmd = [str(self.wg), "scan", *map(str, paths), "--jsonl", "--no-clamav",
                "--threshold", str(self.threshold)]
+        if self.jobs:
+            cmd += ["--jobs", str(self.jobs)]
         for e in (SIG_DIR, *self.exclude):
             cmd += ["--exclude", str(e)]
         return cmd

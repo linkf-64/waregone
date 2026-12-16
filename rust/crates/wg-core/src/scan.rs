@@ -362,12 +362,13 @@ impl Scanner {
     where
         F: Fn(Finding) + Sync,
     {
-        let items: Vec<WalkItem> = walk::files(root, exclude)?.collect();
+        let items = walk::files(root, exclude)?;
         if jobs == 1 {
             let mut w = self.worker();
-            items.into_iter().for_each(|i| each(w.scan_item(i)));
+            items.for_each(|i| each(w.scan_item(i)));
             return Ok(());
         }
+        let items: Vec<WalkItem> = items.collect();
         let pool = rayon::ThreadPoolBuilder::new()
             .num_threads(jobs)
             .build()
@@ -381,11 +382,12 @@ impl Scanner {
     }
 
     pub fn scan(&self, root: &Path, exclude: &[PathBuf], jobs: usize) -> io::Result<Vec<Finding>> {
-        let items: Vec<WalkItem> = walk::files(root, exclude)?.collect();
+        let items = walk::files(root, exclude)?;
         if jobs == 1 {
             let mut w = self.worker();
-            return Ok(items.into_iter().map(|i| w.scan_item(i)).collect());
+            return Ok(items.map(|i| w.scan_item(i)).collect());
         }
+        let items: Vec<WalkItem> = items.collect();
         let pool = rayon::ThreadPoolBuilder::new()
             .num_threads(jobs)
             .build()
