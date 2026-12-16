@@ -175,14 +175,20 @@ class RecoveryPage(Page):
         self.enc_edit.setPlaceholderText("Encrypted folder")
         self.enc_btn = QPushButton("Browse...")
         self.analyze_btn = QPushButton("Analyze")
+        self.save_plan_btn = QPushButton("Save analysis...")
+        self.save_plan_btn.setEnabled(False)
+        self.save_plan_btn.setToolTip("Save this analysis, its recommendations and links as a new text file.")
         row.addWidget(self.enc_edit, 1)
         row.addWidget(self.enc_btn)
         row.addWidget(self.analyze_btn)
+        row.addWidget(self.save_plan_btn)
         lay.addLayout(row)
         self.report = QTextBrowser()
         self.report.setOpenExternalLinks(True)
         self.report.setHtml("<p>The analysis shows here. It reads the folder only.</p>")
         lay.addWidget(self.report, 1)
+        self.enc_edit.textChanged.connect(self._clear_plan)
+        self.save_plan_btn.clicked.connect(self.save_analysis)
         self.enc_btn.clicked.connect(self._browse_enc)
         self.analyze_btn.clicked.connect(self.analyze)
         return w
@@ -196,15 +202,66 @@ class RecoveryPage(Page):
         """The encrypted folder typed or chosen by the user."""
         return Path(self.enc_edit.text().strip())
 
+    def _clear_plan(self) -> None:
+        self.plan_result = None
+        self.save_plan_btn.setEnabled(False)
+        self.report.setPlainText("Choose a folder and select Analyze.")
+        self.snap_combo.clear()
+        self.snap_btn.setEnabled(False)
+
+    def save_analysis(self) -> bool:
+        """Export the current analysis, including the destinations of web links."""
+        plan = self.plan_result
+        if self._worker or not plan or Path(plan["folder"]) != self.enc_dir():
+            return False
+        name = self._analyzed_at.strftime("waregone-analysis-%Y%m%d-%H%M%S.txt")
+        dest = dialogs.save_file(self, "Save analysis as a new file", name, "Text (*.txt)")
+        if not dest or plan is not self.plan_result:
+            return False
+        path = Path(dest)
+        if self.enc_dir().resolve() in path.resolve().parents:
+            dialogs.error(self, "Analysis export", "Save the analysis outside the encrypted folder.")
+            return False
+        lines = ["Waregone recovery analysis", f"Folder: {plan['folder']}",
+                 f"Analyzed: {self._analyzed_at.isoformat(timespec='seconds')}",
+                 f"Mode: {plan['mode']}", "", HONEST, ""]
+        if plan["mode"] == "basic":
+            lines.extend([BASIC_NOTICE, ""])
+        lines.append(self.report.toPlainText())
+        if len(plan["errors"]) > 5:
+            lines.extend(["", "Additional read errors", *plan["errors"][5:]])
+        lines.extend(["", "Web links"])
+        for item in plan["decryptors"]:
+            if is_web_url(item["url"]):
+                lines.append(f"{item['name'] or 'Decryptor'}: {item['url']}")
+        lines.extend([f"No More Ransom: {ransomware.NO_MORE_RANSOM}",
+                      f"ID Ransomware: {ransomware.ID_RANSOMWARE}"])
+        return self._save_text(path, "Analysis export", "\n".join(lines))
+
+    def _save_text(self, path: Path, title: str, text: str) -> bool:
+        try:
+            with path.open("x", encoding="utf-8") as stream:
+                stream.write(text + "\n")
+        except FileExistsError:
+            dialogs.error(self, title, "This file already exists. Choose a new file name.")
+            return False
+        except OSError as exc:
+            dialogs.error(self, title, str(exc))
+            return False
+        return True
+
     def analyze(self) -> bool:
         """Run the analysis in a worker. Returns False if it did not start."""
         if self._worker:
             return False
+        self._clear_plan()
         enc = self.enc_dir()
         if not self.enc_edit.text().strip() or not enc.is_dir():
             dialogs.error(self, "Analyze", "Choose an existing folder.")
             return False
         self.analyze_btn.setEnabled(False)
+        self.enc_edit.setEnabled(False)
+        self.enc_btn.setEnabled(False)
         self.report.setHtml("<p>Analyzing...</p>")
         api = self._api
         self._worker = start_worker(lambda ctx: analyze_folder(enc, api), on_done=self._on_plan,
@@ -212,6 +269,9 @@ class RecoveryPage(Page):
         return True
 
     def _on_plan(self, res: dict) -> None:
+        if Path(res["folder"]) != self.enc_dir():
+            return
+        self._analyzed_at = datetime.now().astimezone()
         self.plan_result = res
         self.report.setHtml(render_plan_html(res))
         self.snap_combo.clear()
@@ -226,6 +286,8 @@ class RecoveryPage(Page):
     def _on_idle(self) -> None:
         self._worker = None
         self.analyze_btn.setEnabled(True)
+        self.enc_edit.setEnabled(True)
+        self.enc_btn.setEnabled(True)
         self._set_action_busy(False)
 
     # ----- step 2 -----
@@ -351,21 +413,13 @@ class RecoveryPage(Page):
         dest = dialogs.save_file(self, "Save visible log as a new file", name, "Text (*.txt)")
         if not dest:
             return False
-        try:
-            with Path(dest).open("x", encoding="utf-8") as stream:
-                stream.write(f"Waregone recovery log · {stamp.isoformat(timespec='seconds')}\n")
-                stream.write("Current session, up to the latest 5,000 lines.\n\n")
-                stream.write(self.log.toPlainText() + "\n")
-        except FileExistsError:
-            dialogs.error(self, "Log export", "This file already exists. Choose a new file name.")
-            return False
-        except OSError as exc:
-            dialogs.error(self, "Log export", str(exc))
-            return False
-        return True
+        text = (f"Waregone recovery log · {stamp.isoformat(timespec='seconds')}\n"
+                "Current session, up to the latest 5,000 lines.\n\n" + self.log.toPlainText())
+        return self._save_text(Path(dest), "Log export", text)
 
     def _set_action_busy(self, busy: bool) -> None:
         self.act_cancel.setEnabled(busy)
+        self.save_plan_btn.setEnabled(not busy and self.plan_result is not None)
         self.save_log_btn.setEnabled(not busy and not self.log.document().isEmpty())
         self.act_progress.setRange(0, 0 if busy else 1)
         if not busy:

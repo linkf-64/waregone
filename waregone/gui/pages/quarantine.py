@@ -5,7 +5,7 @@ import time
 from pathlib import Path
 
 from PySide6.QtCore import Qt, Signal
-from PySide6.QtWidgets import QHBoxLayout, QPushButton, QTableWidgetItem, QVBoxLayout
+from PySide6.QtWidgets import QHBoxLayout, QLabel, QLineEdit, QPushButton, QTableWidgetItem, QVBoxLayout
 
 from waregone.quarantine import Quarantine
 
@@ -27,6 +27,15 @@ class QuarantinePage(Page):
         lay = QVBoxLayout(self)
         lay.addWidget(heading("Quarantine"))
         lay.addWidget(muted("Quarantined files are stored in an encoded form. They cannot run."))
+        search_row = QHBoxLayout()
+        self.search = QLineEdit()
+        self.search.setPlaceholderText("Search by file name, original path, SHA-256, ID or reason")
+        self.search.setAccessibleName("Search quarantine")
+        self.search.setClearButtonEnabled(True)
+        self.match_count = QLabel("0 of 0 items")
+        search_row.addWidget(self.search, 1)
+        search_row.addWidget(self.match_count)
+        lay.addLayout(search_row)
         self.table = make_table(COLS, stretch_col=4, multi=False)
         lay.addWidget(self.table, 1)
         row = QHBoxLayout()
@@ -42,6 +51,9 @@ class QuarantinePage(Page):
         self.restore_to_btn.clicked.connect(self.restore_to)
         self.delete_btn.clicked.connect(self.delete_selected)
         self.refresh_btn.clicked.connect(self.refresh)
+        self.search.textChanged.connect(self.apply_filter)
+        self.table.itemSelectionChanged.connect(self._update_actions)
+        self._update_actions()
 
     def _vault(self) -> Quarantine:
         return Quarantine(self.settings.vault)
@@ -49,6 +61,7 @@ class QuarantinePage(Page):
     def refresh(self) -> None:
         """Reload the table from the vault."""
         self.table.setRowCount(0)
+        self.match_count.setText("0 of 0 items")
         try:
             items = list(self._vault().list())
         except (OSError, ValueError) as exc:
@@ -62,13 +75,44 @@ class QuarantinePage(Page):
             for c, v in enumerate(vals):
                 self.table.setItem(r, c, QTableWidgetItem(v))
             self.table.item(r, 0).setData(Qt.ItemDataRole.UserRole, m)
+            # The table displays a short hash. Search and the tooltip use the full value.
+            digest = str(m.get("sha256", ""))
+            self.table.item(r, 3).setToolTip(digest)
+            searchable = "\n".join((vals[0], vals[2], digest, vals[4]))
+            self.table.item(r, 3).setData(Qt.ItemDataRole.UserRole, searchable.casefold())
+        self.apply_filter()
+
+    def apply_filter(self) -> None:
+        """Search the current metadata without reading any quarantined file."""
+        query = self.search.text().strip().casefold()
+        count = 0
+        for row in range(self.table.rowCount()):
+            match = query in self.table.item(row, 3).data(Qt.ItemDataRole.UserRole)
+            self.table.setRowHidden(row, not match)
+            if match:
+                count += 1
+            elif self.table.item(row, 0).isSelected():
+                self.table.clearSelection()
+        self.match_count.setText(f"{count} of {self.table.rowCount()} items")
+        self._update_actions()
+
+    def _visible_selection(self) -> int | None:
+        for index in self.table.selectionModel().selectedRows():
+            if not self.table.isRowHidden(index.row()):
+                return index.row()
+        return None
+
+    def _update_actions(self) -> None:
+        enabled = self._visible_selection() is not None
+        for button in (self.restore_btn, self.restore_to_btn, self.delete_btn):
+            button.setEnabled(enabled)
 
     def _selected(self) -> dict | None:
-        rows = {i.row() for i in self.table.selectedIndexes()}
-        if not rows:
+        row = self._visible_selection()
+        if row is None:
             dialogs.info(self, "Quarantine", "Select an item first.")
             return None
-        return self.table.item(min(rows), 0).data(Qt.ItemDataRole.UserRole)
+        return self.table.item(row, 0).data(Qt.ItemDataRole.UserRole)
 
     def restore_selected(self, dest: Path | None = None) -> bool:
         """Restore the selected item (to ``dest`` or its original path). Returns success."""

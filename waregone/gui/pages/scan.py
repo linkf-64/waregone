@@ -9,7 +9,7 @@ from datetime import datetime, timezone
 from pathlib import Path
 from typing import Any, TextIO
 
-from PySide6.QtCore import Qt, QUrl, Signal
+from PySide6.QtCore import Qt, QTimer, QUrl, Signal
 from PySide6.QtGui import QDesktopServices, QGuiApplication
 from PySide6.QtWidgets import (QComboBox, QDialog, QHBoxLayout, QLabel, QLineEdit, QListWidget,
                                QPlainTextEdit, QProgressBar, QPushButton, QSpinBox,
@@ -46,7 +46,17 @@ class ScanPage(Page):
         self._overflow = tempfile.SpooledTemporaryFile(max_size=1 << 20, mode="w+", encoding="utf-8")
         self.destroyed.connect(self._overflow.close)
         lay = QVBoxLayout(self)
-        lay.addWidget(heading("Scan"))
+        title = QHBoxLayout()
+        title.addWidget(heading("Scan"), 1)
+        self.summary_btn = QPushButton("Copy summary")
+        self.summary_btn.setEnabled(False)
+        self.summary_btn.setToolTip("Copy scan totals, status, time, engine and version without file details.")
+        self.summary_btn.clicked.connect(self.copy_summary)
+        self._copy_timer = QTimer(self)
+        self._copy_timer.setSingleShot(True)
+        self._copy_timer.timeout.connect(lambda: self.summary_btn.setText("Copy summary"))
+        title.addWidget(self.summary_btn)
+        lay.addLayout(title)
 
         top = QHBoxLayout()
         self.targets = QListWidget()
@@ -260,6 +270,9 @@ class ScanPage(Page):
         self.retry_btn.setEnabled(not busy and bool(self.summary.get("retry_paths")))
         self.errors_btn.setEnabled(not busy and bool(self.summary.get("errors") or self.summary.get("rule_errors")))
         self.full_btn.setEnabled(not busy and bool(self.summary))
+        self.summary_btn.setEnabled(not busy and bool(self.summary))
+        self._copy_timer.stop()
+        self.summary_btn.setText("Copy summary")
         self.export_btn.setEnabled(not busy)
         self.scan_state_changed.emit(busy)
 
@@ -433,6 +446,33 @@ class ScanPage(Page):
         if rows:
             QGuiApplication.clipboard().setText(
                 str(self.table.item(rows[0], 2).data(Qt.ItemDataRole.UserRole) or ""))
+
+    def copy_summary(self) -> None:
+        """Copy only aggregate data, independent of the current table filters."""
+        if self.busy or not self.summary:
+            return
+        summary = self.summary
+        state = "Complete" if summary["complete"] else "Incomplete"
+        if summary["cancelled"]:
+            state = "Cancelled"
+        engine = {"python": "Python", "rust": "Rust + Python", "mixed": "Mixed"}.get(
+            summary["engine"], "Unknown")
+        finished = datetime.fromisoformat(self._report["ended_at"])
+        lines = [
+            f"Waregone {__version__} scan summary",
+            f"Finished: {finished:%Y-%m-%d %H:%M:%S} UTC",
+            f"Status: {state}",
+            f"Engine: {engine}",
+            f"Files scanned: {summary['scanned']}",
+            f"Clean verdicts: {summary['clean']}",
+            f"Threats: {summary['threats']}",
+            f"Partly checked: {summary['partial']}",
+            f"Errors: {len(summary['errors'])}",
+            f"Rule errors: {len(summary['rule_errors'])}",
+        ]
+        QGuiApplication.clipboard().setText("\n".join(lines))
+        self.summary_btn.setText("Copied")
+        self._copy_timer.start(1800)
 
     def _write_full_report(self, stream: TextIO, metadata: dict) -> None:
         """Stream findings without loading a potentially large overflow file into memory."""

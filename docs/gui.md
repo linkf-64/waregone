@@ -75,6 +75,9 @@ Select a row for these actions.
 
 You can export the scan without a selection.
 
+**Copy summary** copies the version, time, engine, status and totals to the clipboard.
+It excludes file paths, hashes and error details. The totals cover the entire scan.
+
 * **Export JSON report...**: saves the list of results.
 * **Full JSON report...** adds the app and schema versions, targets, threshold, UTC times, engine, status, counts and errors.
   The full report includes every partial result, even after the table reaches its limit.
@@ -83,6 +86,8 @@ You can export the scan without a selection.
 ### Quarantine
 
 The table lists all items in the vault.
+You can search by name, original path, full SHA-256, ID or reason.
+The search stays active after a refresh. Only a visible item can be restored or deleted.
 
 * **Restore** puts the file back at its original path. The application asks first.
 * **Restore to...** puts the file in a folder that you choose.
@@ -137,6 +142,8 @@ The page has two steps.
 2. Click **Analyze**.
 
 The report shows family candidates, ransom notes, snapshots, decryptor links and the next steps.
+**Save analysis...** saves the report with its source folder, date, recommendations and web links.
+Choose a new text file outside the encrypted folder. A change of source clears the previous report.
 Click a link to open it in your browser.
 The application opens only `http` and `https` links.
 
