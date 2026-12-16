@@ -117,6 +117,8 @@ def scan_task(paths: list[Path], threshold: int, exclude: tuple[Path, ...] = (),
             else:
                 if f.verdict in ("malicious", "suspicious"):
                     summary["threats"] += 1
+                elif f.verdict == "error":  # for example a file that cannot be read
+                    summary["errors"].append(f"{f.path}: {'; '.join(f.reasons)}")
                 ctx.item(f)
             now = time.monotonic()
             if now - last > 0.05:

@@ -117,6 +117,29 @@ def scan_eicar(w, tmp_path):
     return target
 
 
+@pytest.mark.parametrize("engine", ["python", "auto"])
+def test_scan_counts_unreadable_file_as_error(tmp_path, engine):
+    target = tmp_path / "docs"
+    target.mkdir()
+    (target / "notes.txt").write_text("hello")
+    locked = target / "locked.txt"
+    locked.write_text("x")
+    locked.chmod(0)
+    if os.access(locked, os.R_OK):
+        pytest.skip("file modes do not stop reads here (Windows or root)")
+    w = make_window(tmp_path)
+    w.settings.set("scan_engine", engine)
+    got = []
+    w.scan.scan_finished.connect(got.append)
+    w.scan.start_scan([target])
+    wait_for(lambda: not w.scan.busy)
+    assert len(got[0]["errors"]) == 1 and "locked.txt" in got[0]["errors"][0]
+    assert got[0]["threats"] == 0
+    assert "Errors: 1." in w.scan.status.text()
+    assert "locked.txt" in w.scan.status.toolTip()
+    w.close()
+
+
 def test_scan_worker_finds_eicar(tmp_path):
     w = make_window(tmp_path)
     scan_eicar(w, tmp_path)
