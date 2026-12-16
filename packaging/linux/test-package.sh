@@ -21,6 +21,7 @@ esac
 waregone-wg --version
 wg-agent --version
 waregone --help >/dev/null
+for f in LICENSE.txt LGPL-3.0.txt THIRD-PARTY.txt; do [[ -s "/usr/lib/waregone/licenses/$f" ]]; done
 
 t="$(mktemp -d)"
 export HOME="$t/home" WAREGONE_HOME="$t/home/.waregone"

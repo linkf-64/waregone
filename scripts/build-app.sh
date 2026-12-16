@@ -12,4 +12,5 @@ command -v cargo >/dev/null || PATH="$HOME/.cargo/bin:$PATH"
 "$PY" packaging/make_icons.py packaging/build-icons
 "$PY" -m PyInstaller --noconfirm --clean --distpath dist --workpath build/pyinstaller packaging/waregone.spec
 install -D -m 755 -t dist/waregone/bin rust/target/release/wg rust/target/release/wg-agent
+"$PY" packaging/make_licenses.py dist/waregone/licenses
 echo "Built: dist/waregone/waregone"

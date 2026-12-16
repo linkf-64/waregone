@@ -2,4 +2,4 @@
 
 Nothing in this package executes the files it inspects. All analysis is static.
 """
-__version__ = "0.7.0"
+__version__ = "1.0.0"

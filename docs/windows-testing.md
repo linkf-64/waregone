@@ -1,6 +1,7 @@
 # Windows testing
 
-Waregone was written and tested on Linux. The Windows code was tested only with mock data.
+Waregone was written on Linux. GitHub runs this self-test as Administrator on Windows Server
+2022 and 2025. No one has tested Waregone on a normal Windows PC yet.
 This page tells you how to test Waregone on a real Windows 10 or Windows 11 PC.
 The test is safe. It uses only the EICAR test string and random data in a temporary folder.
 It does not install a service, a task or a driver. It does not change system settings.

@@ -2,7 +2,8 @@
 #   linux    .deb (built on Ubuntu 24.04, tested in clean Ubuntu and Debian containers)
 #   arch     Arch package (the same programs, tested in an Arch container)
 #   windows  MSI
-# It only makes artifacts. It does not publish a release.
+#   selftest the Windows self-test as Administrator (no one has a Windows PC for this)
+#   release  only for a v* tag, after all other jobs pass: a GitHub release with the files
 
 name: Packages
 
@@ -121,3 +122,52 @@ jobs:
             dist/*.msi
             msi-*.log
           if-no-files-found: error
+
+  selftest:
+    name: Windows self-test (${{ matrix.os }})
+    runs-on: ${{ matrix.os }}
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [windows-2022, windows-2025]
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - name: Self-test (Windows PowerShell 5.1, like on a normal PC)
+        shell: cmd
+        run: >
+          powershell -NoProfile -ExecutionPolicy Bypass -File scripts\windows-selftest.ps1
+          -Probe -SkipPytest -ReportDir report
+      - name: Show the report
+        if: always()
+        shell: pwsh
+        run: Get-Content report\*.txt | Select-Object -First 70
+
+  release:
+    name: GitHub release
+    if: github.ref_type == 'tag'
+    needs: [linux, arch, windows, selftest]
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/download-artifact@v4
+        with:
+          pattern: waregone-*
+          path: files
+          merge-multiple: true
+      - name: Make the release
+        env:
+          GH_TOKEN: ${{ github.token }}
+          TAG: ${{ github.ref_name }}
+        run: |
+          grep -q "^version = \"${TAG#v}\"" pyproject.toml || { echo "the tag and the version differ"; exit 1; }
+          mkdir out
+          find files -type f \( -name '*.deb' -o -name '*.pkg.tar.zst' -o -name '*.msi' \) -exec mv -t out {} +
+          cd out
+          [ "$(ls | wc -l)" = 3 ] || { ls; echo "expected 3 installers"; exit 1; }
+          sha256sum * > SHA256SUMS
+          gh release create "$TAG" --verify-tag --title "Waregone $TAG" --notes-file "../docs/releases/$TAG.md" ./*

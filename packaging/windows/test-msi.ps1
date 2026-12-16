@@ -14,6 +14,7 @@ $app = "$env:ProgramFiles\Waregone\app"
 $link = "$env:ProgramData\Microsoft\Windows\Start Menu\Programs\Waregone.lnk"
 Msi "/i" "msi-install.log"
 Need (Test-Path "$app\waregone.exe") "the app is installed"
+Need (Test-Path "$app\licenses\THIRD-PARTY.txt") "the licences are installed"
 Need (Test-Path $link) "the Start menu entry exists"
 
 & "$app\bin\wg.exe" --version

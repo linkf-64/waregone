@@ -8,6 +8,7 @@ name = "wg-sensor-ebpf"
 version = "0.1.0"
 edition = "2021"
 publish = false
+license = "MIT OR GPL-2.0-or-later"
 
 [dependencies]
 aya-ebpf = "0.3"

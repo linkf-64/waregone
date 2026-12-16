@@ -84,7 +84,7 @@ To stop the root sensor, the app closes the pipe to the helper
 
 - The Linux build contains the libraries of the build computer. Build on the oldest Linux
   that you want to support (glibc is not backward compatible).
-- The Windows build is not tested on a real PC yet. It is not code-signed, so Windows
+- The Windows build is tested only on GitHub (Windows Server), not on a normal PC. It is not code-signed, so Windows
   SmartScreen can show a warning.
 - The live eBPF sensor needs `bpftrace` (or `bcc`) on the computer. The app does not
   include it.

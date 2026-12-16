@@ -30,6 +30,7 @@ for s in 16 32 48 64 128 256; do
 done
 install -D -m 644 packaging/build-icons/waregone.svg "$root/usr/share/icons/hicolor/scalable/apps/waregone.svg"
 install -D -m 644 README.md "$root/usr/share/doc/waregone/README.md"
+ln -s ../../../lib/waregone/licenses "$root/usr/share/doc/waregone/licenses"
 chmod -R u=rwX,go=rX "$root"
 
 if [[ "$what" != arch ]]; then
@@ -39,6 +40,12 @@ if [[ "$what" != arch ]]; then
     glibc="$(getconf GNU_LIBC_VERSION | cut -d' ' -f2)"
     sed -e "s/@VERSION@/$version/" -e "s/@GLIBC@/$glibc/" \
         -e "s/@SIZE@/$(du -sk --apparent-size "$root" | cut -f1)/" packaging/linux/control.in > "$w/control/control"
+    cat > "$root/usr/share/doc/waregone/copyright" <<'COPYRIGHT'
+Waregone is free software under the GNU General Public License, version 3 or later.
+The full text is in /usr/share/common-licenses/GPL-3 and in
+/usr/lib/waregone/licenses/LICENSE.txt. The licences of the parts from other projects are
+in /usr/lib/waregone/licenses/THIRD-PARTY.txt.
+COPYRIGHT
     (cd "$root" && find . -type f -printf '%P\0' | sort -z | xargs -0 md5sum) > "$w/control/md5sums"
     tarf=(--owner=0 --group=0 --numeric-owner --sort=name --format=gnu)
     tar "${tarf[@]}" -C "$w/control" -cJf "$w/control.tar.xz" ./control ./md5sums

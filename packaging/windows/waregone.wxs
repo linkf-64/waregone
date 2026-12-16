@@ -4,7 +4,7 @@
            UpgradeCode="7C1E0B0C-5B0E-4B57-9C0B-6A3B0D6E2F41">
     <MajorUpgrade DowngradeErrorMessage="A newer version of Waregone is already installed." />
     <MediaTemplate EmbedCab="yes" />
-    <Icon Id="AppIcon" SourceFile="packaging\build-icons\waregone.ico" />
+    <Icon Id="AppIcon" SourceFile="$(Repo)\packaging\build-icons\waregone.ico" />
     <Property Id="ARPPRODUCTICON" Value="AppIcon" />
     <Property Id="ARPNOMODIFY" Value="1" />
 
@@ -18,7 +18,7 @@
     </StandardDirectory>
 
     <Feature Id="Main">
-      <Files Directory="INSTALLFOLDER" Include="dist\waregone\**" />
+      <Files Directory="INSTALLFOLDER" Include="$(Repo)\dist\waregone\**" />
       <Component Id="StartMenu" Directory="ProgramMenuFolder">
         <Shortcut Id="AppShortcut" Name="Waregone" Target="[INSTALLFOLDER]waregone.exe"
                   WorkingDirectory="INSTALLFOLDER" Icon="AppIcon"

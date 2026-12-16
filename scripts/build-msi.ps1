@@ -13,6 +13,7 @@ if (-not (Test-Path $wix)) {
     if ($LASTEXITCODE -ne 0) { throw "the WiX install failed" }
 }
 $msi = "dist\waregone-$version-x64.msi"
-& $wix build packaging\windows\waregone.wxs -arch x64 -d "Version=$version" -o $msi
+& $wix build packaging\windows\waregone.wxs -arch x64 -wx -d "Version=$version" -d "Repo=$PWD" -o $msi
 if ($LASTEXITCODE -ne 0) { throw "wix build failed" }
+if ((Get-Item $msi).Length -lt 50MB) { throw "the MSI is too small: the app files are missing" }
 Write-Host "Built: $msi"

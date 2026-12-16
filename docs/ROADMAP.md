@@ -42,6 +42,9 @@ Status on 2026-12-13 (v0.6.0 and v0.7.0 tagged):
 | 3 | YARA, ELF, ZIP/OOXML, PE and OLE/VBA macro analysis, ClamAV and VirusTotal done. The app scans with `wg` (Python does unusual PE and OLE files). CI on GitHub: Linux and Windows, all jobs green and blocking |
 | 4 | `wg-agent`, systemd user unit, the app page and quarantine done. The agent and the app also run on Windows (named pipe, start at login with the per-user Run key) |
 
+Part 5 is done in v1.0.0, without the test with real malware. That test needs the checklist
+in [lab.md](lab.md).
+
 ## Safety
 
 > **WARNING:** No lesson in Parts 1 to 4 uses real malware. The tests use harmless test files

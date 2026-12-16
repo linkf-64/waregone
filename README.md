@@ -1,4 +1,4 @@
-# Waregone v0.5
+# Waregone v1.0
 
 Waregone is a defensive toolkit for Windows and Linux. It finds malware, stops ransomware
 early, and helps you get your files back after an attack.
@@ -18,7 +18,7 @@ Waregone does static analysis only. It never runs the files that it examines.
 
 ## Roadmap
 
-Waregone will become a small EDR with a Rust core and an always-on agent.
+Waregone is a small EDR with a Rust core and an always-on agent.
 Refer to [docs/ROADMAP.md](docs/ROADMAP.md). The Rust lessons are in
 [docs/rust-walkthrough/](docs/rust-walkthrough/README.md).
 
@@ -28,13 +28,17 @@ Refer to [docs/ROADMAP.md](docs/ROADMAP.md). The Rust lessons are in
 - Waregone recovers files only by these methods: a free decryptor exists, the encryption is weak, the ransomware encrypted only part of each file, a snapshot or backup exists, or the deleted originals are still on the disk.
 - If none of these apply: isolate the computer, keep the encrypted files, restore from a backup, and check [No More Ransom](https://www.nomoreransom.org/) again later.
 - The live kernel sensor uses eBPF (Linux) and ETW (Windows). An attacker with root or Administrator rights can stop or blind them. Waregone has no signed Windows kernel driver.
-- The Windows code is tested with mocks only. To test it on a real Windows PC, follow [docs/windows-testing.md](docs/windows-testing.md) (`scripts/windows-selftest.ps1`).
+- The Windows version is tested only on GitHub (Windows Server), not on a normal Windows PC. To test it on your PC, follow [docs/windows-testing.md](docs/windows-testing.md) (`scripts/windows-selftest.ps1`).
 - The kernel checks run in user mode. A rootkit with full kernel control can hide from them. A clean result is not proof.
-- Waregone is a prototype. It does not replace a maintained antivirus product.
+- No one has measured the detection rate with real malware yet.
+- Waregone does not replace a maintained antivirus product.
 
 ## Install the desktop app
 
-Linux (for your user only, no root necessary):
+Download the installer for your system from the GitHub releases page: a `.deb`, an Arch
+package or a Windows MSI. Refer to [docs/app.md](docs/app.md).
+
+To build and install from the source on Linux (for your user only, no root necessary):
 
 ```bash
 scripts/build-app.sh          # makes dist/waregone/ (about 230 MB, includes Python and Qt)
@@ -126,3 +130,8 @@ QT_QPA_PLATFORM=offscreen .venv/bin/python -m pytest -q
 - Tests run offline and use only EICAR and synthetic samples.
 - The work areas and their APIs are in [docs/INTERFACES.md](docs/INTERFACES.md).
 - To add CLI commands, add a module in `waregone/commands/`.
+
+## Licence
+
+Waregone is free software: GPL-3.0-or-later. Refer to [LICENSE](LICENSE). Parts from other
+projects keep their licences. Refer to [THIRD-PARTY.md](THIRD-PARTY.md).

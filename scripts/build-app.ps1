@@ -19,5 +19,7 @@ Check "make_icons"
 Check "PyInstaller"
 New-Item -ItemType Directory -Force dist\waregone\bin | Out-Null
 foreach ($p in "wg", "wg-agent", "wg-agentw") { Copy-Item "rust\target\release\$p.exe" dist\waregone\bin\ }
+& $py packaging\make_licenses.py dist\waregone\licenses
+Check "make_licenses"
 Compress-Archive -Force -Path dist\waregone -DestinationPath dist\waregone-windows.zip
 Write-Host "Built: dist\waregone\waregone.exe and dist\waregone-windows.zip"
