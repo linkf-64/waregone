@@ -43,7 +43,10 @@ pub fn valid_id(id: &str) -> bool {
             .all(|b| b.is_ascii_digit() || (b'a'..=b'f').contains(&b))
 }
 
-fn xor_copy(src: &Path, dst: &Path) -> io::Result<()> {
+/// Copy `src` to the new file `dst`, XOR-encoded. Returns the SHA-256 of what was read
+/// and of what was written.
+fn xor_copy(src: &Path, dst: &Path) -> io::Result<(String, String)> {
+    let (mut read, mut written) = (Sha256::new(), Sha256::new());
     let mut input = File::open(src)?;
     let mut out = create_new(dst)?;
     let mut buf = vec![0u8; 1 << 16];
@@ -52,10 +55,21 @@ fn xor_copy(src: &Path, dst: &Path) -> io::Result<()> {
         if n == 0 {
             break;
         }
+        read.update(&buf[..n]);
         buf[..n].iter_mut().for_each(|b| *b ^= KEY);
+        written.update(&buf[..n]);
         out.write_all(&buf[..n])?;
     }
-    out.sync_all()
+    out.sync_all()?;
+    Ok((hex(&read.finalize()), hex(&written.finalize())))
+}
+
+fn hex(bytes: &[u8]) -> String {
+    bytes.iter().map(|b| format!("{b:02x}")).collect()
+}
+
+fn is_sha256(s: &str) -> bool {
+    s.len() == 64 && s.bytes().all(|b| b.is_ascii_hexdigit())
 }
 
 fn create_new(p: &Path) -> io::Result<File> {
@@ -94,7 +108,10 @@ impl Quarantine {
 
     /// Move `path` into the vault. Returns the new ID. If the original cannot be removed,
     /// the vault copy is removed again and the error is returned (nothing changes).
-    pub fn add(&self, path: &Path, reasons: &[String], sha256: &str) -> io::Result<String> {
+    ///
+    /// The metadata gets the SHA-256 of the bytes in the vault, not the one of the caller:
+    /// the file can change between the scan and this call.
+    pub fn add(&self, path: &Path, reasons: &[String], _sha256: &str) -> io::Result<String> {
         let path = fs::canonicalize(path)?;
         if !path.is_file() {
             return Err(io::Error::other(format!("not a file: {}", path.display())));
@@ -106,15 +123,15 @@ impl Quarantine {
             }
         };
         let (bin, meta) = self.files(&id);
-        let item = Item {
+        let mut item = Item {
             id: id.clone(),
             original_path: path.to_string_lossy().into_owned(),
-            sha256: sha256.to_string(),
+            sha256: String::new(),
             reasons: reasons.to_vec(),
             quarantined_at: local_timestamp(),
         };
         let result = (|| {
-            xor_copy(&path, &bin)?;
+            item.sha256 = xor_copy(&path, &bin)?.0;
             let mut m = create_new(&meta)?;
             m.write_all(serde_json::to_string_pretty(&item)?.as_bytes())?;
             m.sync_all()?;
@@ -163,6 +180,8 @@ impl Quarantine {
     }
 
     /// Restore an item to `dest` (default: the original path). Never overwrites a file.
+    /// If the vault copy changed (SHA-256), it stays in the vault and this is an error.
+    /// Items without a SHA-256 (from old versions) are not checked.
     pub fn restore(&self, id: &str, dest: Option<&Path>) -> io::Result<PathBuf> {
         let item = self.get(id)?;
         let dest = dest
@@ -178,7 +197,20 @@ impl Quarantine {
             fs::create_dir_all(parent)?;
         }
         let (bin, meta) = self.files(id);
-        if let Err(e) = xor_copy(&bin, &dest) {
+        let copied = xor_copy(&bin, &dest).and_then(|(_, got)| {
+            if is_sha256(&item.sha256) && !got.eq_ignore_ascii_case(&item.sha256) {
+                return Err(io::Error::new(
+                    io::ErrorKind::InvalidData,
+                    format!(
+                        "the quarantined copy of {} is damaged (SHA-256 does not match); \
+                         it stays in quarantine",
+                        item.original_path
+                    ),
+                ));
+            }
+            Ok(())
+        });
+        if let Err(e) = copied {
             let _ = fs::remove_file(&dest);
             return Err(e);
         }
@@ -304,6 +336,28 @@ mod tests {
         let id2 = q.add(&f, &[], "").unwrap();
         q.delete(&id2).unwrap();
         assert!(!q.exists(&id2) && q.list().unwrap().is_empty());
+    }
+
+    #[test]
+    fn damaged_copy_stays_in_the_vault() {
+        let dir = tempfile::tempdir().unwrap();
+        let q = Quarantine::open(&dir.path().join("vault")).unwrap();
+        let f = dir.path().join("a.bin");
+        fs::write(&f, b"content").unwrap();
+        let id = q.add(&f, &[], "wrong hash from the caller").unwrap();
+        assert_eq!(
+            q.get(&id).unwrap().sha256,
+            crate::hash::sha256_bytes(b"content")
+        );
+        let bin = q.vault.join(format!("{id}.bin"));
+        let good = fs::read(&bin).unwrap();
+        fs::write(&bin, b"damaged").unwrap();
+        let e = q.restore(&id, None).unwrap_err();
+        assert_eq!(e.kind(), io::ErrorKind::InvalidData);
+        assert!(!f.exists() && q.exists(&id) && bin.is_file());
+        fs::write(&bin, good).unwrap();
+        q.restore(&id, None).unwrap();
+        assert_eq!(fs::read(&f).unwrap(), b"content");
     }
 
     #[test]

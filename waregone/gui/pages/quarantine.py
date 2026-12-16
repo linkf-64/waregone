@@ -81,6 +81,7 @@ class QuarantinePage(Page):
                                "Only restore a file you trust."):
             return False
         q = self._vault()
+        backup = None
         if target.exists():
             if not dialogs.confirm(self, "File exists",
                                    f"{target} already exists.\nThe existing file is renamed "
@@ -96,7 +97,13 @@ class QuarantinePage(Page):
         try:
             q.restore(meta["id"], target)
         except (OSError, KeyError) as exc:
-            dialogs.error(self, "Restore failed", str(exc))
+            msg = str(exc)
+            if backup is not None and not target.exists():
+                try:
+                    backup.rename(target)  # put the existing file back
+                except OSError as exc2:
+                    msg += f"\nThe existing file is now {backup}: {exc2}"
+            dialogs.error(self, "Restore failed", msg)
             return False
         self.refresh()
         self.changed.emit()
