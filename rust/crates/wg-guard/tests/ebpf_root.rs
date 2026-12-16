@@ -48,11 +48,10 @@ fn sensor_reports_the_real_pid_and_name() {
         let Ok(mut ev) = handle.rx.recv_timeout(Duration::from_millis(200)) else {
             continue;
         };
-        if ev.pid != pid {
+        // `mv` and `rm` are child processes of the shell with their own pid, so select
+        // the events by folder. The test uses absolute paths only.
+        if ev.is_relative() || !ev.path.starts_with(dir.path().to_str().unwrap()) {
             continue;
-        }
-        if ev.is_relative() {
-            continue; // the test uses absolute paths only
         }
         let _ = ev.resolve(None);
         match ev.op {
@@ -64,8 +63,9 @@ fn sensor_reports_the_real_pid_and_name() {
     }
     let _ = child.wait();
     let open: SensorEvent = open.expect("no open-for-write event");
-    assert_eq!(open.comm, "sh");
+    assert_eq!((open.pid, open.comm.as_str()), (pid, "sh"));
     let rename = rename.expect("no rename event");
+    assert_eq!(rename.comm, "mv");
     assert!(rename.path.ends_with("victim.doc"), "{rename:?}");
     assert!(
         rename
@@ -76,6 +76,7 @@ fn sensor_reports_the_real_pid_and_name() {
         "{rename:?}"
     );
     let unlink = unlink.expect("no unlink event");
+    assert_eq!(unlink.comm, "rm");
     assert!(unlink.path.ends_with("victim.doc.locked"), "{unlink:?}");
 }
 

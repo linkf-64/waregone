@@ -5,7 +5,7 @@
 //! when it is attributed through an open file (not the weak "top writer" guess), at most
 //! 3 processes, and never a protected process (see `safety.rs`).
 
-use crate::attribution::{attribute, Suspect};
+use crate::attribution::{attribute, Confidence, Suspect};
 use crate::canary::CanaryManager;
 use crate::detector::{Detector, DetectorConfig};
 use crate::safety::{respond, Action, Mode};
@@ -24,6 +24,8 @@ use wg_core::{home, Scanner, Verdict};
 
 pub const MAX_RESPONSE_TARGETS: usize = 3;
 const MAX_DEBOUNCE: Duration = Duration::from_secs(5);
+/// How long an alert waits for the kernel event of its file.
+const SENSOR_WAIT: Duration = Duration::from_millis(50);
 
 /// One thing the guard reports. JSON keys are the same as the Python `Event`.
 #[derive(Debug, Clone, Serialize)]
@@ -326,6 +328,17 @@ struct Worker {
     last_drop_check: Instant,
 }
 
+/// Only the process that touched the file last (the table gives the newest first). An
+/// earlier one, for example the editor that saved the file, must not be stopped.
+/// Empty if the kernel saw no process on exactly this file.
+fn best_kernel_suspect(suspects: Vec<Suspect>) -> Vec<Suspect> {
+    suspects
+        .into_iter()
+        .take(1)
+        .filter(|s| s.confidence == Confidence::KernelEvent)
+        .collect()
+}
+
 impl Worker {
     /// Monotonic seconds for the detector.
     fn now(&self) -> f64 {
@@ -625,13 +638,42 @@ impl Worker {
         }
     }
 
+    /// The processes to blame for a change of `path`, best evidence first: the kernel
+    /// sensor, then open files, then the weak guesses.
+    fn find_suspects(&mut self, path: &str) -> Vec<Suspect> {
+        if self.sensor.is_some() {
+            // The file watcher can be faster than the sensor thread: take the waiting
+            // kernel events first, and give the sensor a short time to deliver this one.
+            let end = Instant::now() + SENSOR_WAIT;
+            loop {
+                self.drain_sensor();
+                let now = self.now();
+                let kernel = best_kernel_suspect(self.table.suspects(path, now));
+                if !kernel.is_empty() {
+                    return kernel;
+                }
+                if Instant::now() >= end {
+                    break;
+                }
+                std::thread::sleep(Duration::from_millis(5));
+            }
+        }
+        let found = attribute(Path::new(path), &self.roots);
+        if found.iter().any(|s| !s.confidence.is_weak()) {
+            return found;
+        }
+        let now = self.now();
+        let busiest = self.table.suspects(path, now);
+        if busiest.is_empty() {
+            found
+        } else {
+            busiest
+        }
+    }
+
     /// Attribute the event to a process, apply the response, emit the event.
     fn alert(&mut self, kind: &'static str, path: &str, mut detail: String) {
-        let now = self.now();
-        let mut suspects: Vec<Suspect> = self.table.suspects(path, now);
-        if suspects.is_empty() {
-            suspects = attribute(Path::new(path), &self.roots);
-        }
+        let suspects = self.find_suspects(path);
         let mut ev = GuardEvent::new(kind, path, "");
         if let Some(s) = suspects.first() {
             ev.pid = Some(s.pid);
@@ -688,5 +730,27 @@ impl Worker {
         ev.detail = detail;
         ev.action = action.as_str();
         self.emit(ev);
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn only_the_last_kernel_writer_is_blamed() {
+        let s = |pid, confidence| Suspect {
+            pid,
+            name: format!("p{pid}"),
+            confidence,
+        };
+        let got = best_kernel_suspect(vec![
+            s(7, Confidence::KernelEvent),
+            s(3, Confidence::KernelEvent),
+        ]);
+        assert_eq!(got.iter().map(|s| s.pid).collect::<Vec<_>>(), [7]);
+        // A weak guess must not hide stronger evidence from /proc.
+        assert!(best_kernel_suspect(vec![s(7, Confidence::KernelBusiest)]).is_empty());
+        assert!(best_kernel_suspect(Vec::new()).is_empty());
     }
 }

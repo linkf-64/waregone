@@ -50,12 +50,19 @@ fn count_drop() {
 /// Paths that are never user data. They are skipped in the kernel to save ring buffer space.
 #[inline(always)]
 fn noisy(path: &[u8], len: usize) -> bool {
-    if len < 5 {
-        return false;
-    }
-    (path[0] == b'/' && path[1] == b'p' && path[2] == b'r' && path[3] == b'o' && path[4] == b'c')
-        || (path[0] == b'/' && path[1] == b's' && path[2] == b'y' && path[3] == b's')
-        || (path[0] == b'/' && path[1] == b'd' && path[2] == b'e' && path[3] == b'v')
+    // With the slash at the end: "/devel" or "/system" can be user data.
+    (len >= 6
+        && path[0] == b'/'
+        && path[1] == b'p'
+        && path[2] == b'r'
+        && path[3] == b'o'
+        && path[4] == b'c'
+        && path[5] == b'/')
+        || (len >= 5
+            && path[0] == b'/'
+            && path[4] == b'/'
+            && ((path[1] == b's' && path[2] == b'y' && path[3] == b's')
+                || (path[1] == b'd' && path[2] == b'e' && path[3] == b'v')))
 }
 
 #[inline(always)]

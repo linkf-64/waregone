@@ -21,7 +21,7 @@ for l in sys.stdin:
     if m.get("reason")=="compiler-artifact" and m.get("executable") and m["target"]["name"]=="ebpf_root":
         print(m["executable"])' | tail -n1)"
     [ -x "$bin" ] || { echo "error: test binary not found" >&2; exit 1; }
-    exec sudo -A "$0" "$bin"
+    exec sudo -A "$root/scripts/test-ebpf-root.sh" "$bin"
 fi
 
 bin="${1:?usage: test-ebpf-root.sh <test-binary>}"

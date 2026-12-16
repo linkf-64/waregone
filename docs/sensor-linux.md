@@ -87,6 +87,9 @@ It is off by default.
 6. The guard names the process in `mass_encryption` and `canary_touched` alerts. The confidence text is `kernel_event`.
 7. A process that the sensor names can be suspended or killed (`--response`), like a process found through an open file.
 8. If no process touched the exact file, the busiest process is named as `kernel_busiest`. The guard never acts on that guess.
+9. If more than one process touched the file, the guard names only the last one. Thus it does not stop the editor that saved the file before the attack.
+
+The root tests passed on kernel 7.3.8 (x86_64) on 2026-12-16. Other kernels are not tested.
 
 Plain `write` calls are not hooked. A `write` has only a file descriptor, not a path.
 The open-for-write event gives the same information.
