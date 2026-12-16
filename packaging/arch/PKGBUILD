@@ -1,0 +1,18 @@
+# Packs the file tree that scripts/build-packages.sh makes. Do not run makepkg here
+# directly: run `scripts/build-packages.sh arch` from the repository.
+pkgname=waregone
+pkgver=${WG_VERSION:?run scripts/build-packages.sh arch}
+pkgrel=1
+pkgdesc="Malware scanner, ransomware guard and file recovery"
+arch=(x86_64)
+license=(custom)
+depends=(glibc gcc-libs libglvnd fontconfig dbus libxkbcommon libxkbcommon-x11
+    xcb-util-cursor xcb-util-image xcb-util-keysyms xcb-util-renderutil xcb-util-wm)
+optdepends=('polkit: rootkit checks with administrator rights'
+    'clamav: second scan engine')
+# !strip: strip removes the Python archive at the end of the app program.
+options=(!strip !debug)
+
+package() {
+    cp -a "$WG_PKGROOT/." "$pkgdir/"
+}

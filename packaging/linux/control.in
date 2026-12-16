@@ -1,0 +1,14 @@
+Package: waregone
+Version: @VERSION@
+Architecture: amd64
+Maintainer: Waregone <358573309+linkf-64@users.noreply.github.com>
+Installed-Size: @SIZE@
+Depends: libc6 (>= @GLIBC@), libgcc-s1, libegl1, libgl1, libfontconfig1, libdbus-1-3, libxkbcommon0, libxkbcommon-x11-0, libxcb-cursor0, libxcb-icccm4, libxcb-image0, libxcb-keysyms1, libxcb-randr0, libxcb-render-util0, libxcb-shape0, libxcb-xinerama0, libxcb-xkb1
+Recommends: pkexec | policykit-1
+Suggests: clamav-daemon
+Section: admin
+Priority: optional
+Description: malware scanner, ransomware guard and file recovery
+ Waregone finds malware and rootkits, stops ransomware and recovers encrypted
+ files. The package contains the desktop app, the scanner (waregone-wg) and the
+ background agent (wg-agent). The agent is off until you turn it on in the app.

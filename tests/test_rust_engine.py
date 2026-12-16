@@ -48,6 +48,46 @@ def test_find_wg_env(monkeypatch, tmp_path):
     assert rust_engine.find_wg() == fake
 
 
+def _program(p: Path) -> Path:
+    p.parent.mkdir(parents=True, exist_ok=True)
+    p.write_text("#!/bin/sh\n")
+    p.chmod(0o755)
+    return p
+
+
+def test_find_rust_binary_places(monkeypatch, tmp_path):
+    ext = ".exe" if sys.platform == "win32" else ""
+    monkeypatch.setattr(rust_engine, "__file__", str(tmp_path / "repo" / "waregone" / "rust_engine.py"))
+    monkeypatch.setattr(Path, "home", lambda: tmp_path / "home")
+    monkeypatch.setenv("PATH", str(tmp_path / "path"))
+    _program(tmp_path / "path" / f"wg{ext}")  # WireGuard
+    assert rust_engine.find_rust_binary("wg") is None
+    ours = _program(tmp_path / "path" / f"waregone-wg{ext}")
+    assert rust_engine.find_rust_binary("wg") == ours
+    local = _program(tmp_path / "home" / ".local" / "bin" / f"wg{ext}")
+    assert rust_engine.find_rust_binary("wg") == local
+    # The built app uses its own programs first.
+    app = (tmp_path / "app").resolve()
+    bundled = _program(app / "bin" / f"wg{ext}")
+    monkeypatch.setattr(sys, "frozen", True, raising=False)
+    monkeypatch.setattr(sys, "executable", str(app / f"waregone{ext}"))
+    assert rust_engine.find_rust_binary("wg") == bundled
+
+
+def test_built_app_gives_children_the_system_libraries(monkeypatch):
+    from waregone import app_main
+    monkeypatch.setattr(sys, "platform", "linux")
+    monkeypatch.setenv("LD_LIBRARY_PATH", "/app/_internal")
+    app_main.clean_child_env()  # not a built app: no change
+    assert os.environ["LD_LIBRARY_PATH"] == "/app/_internal"
+    monkeypatch.setattr(sys, "frozen", True, raising=False)
+    monkeypatch.setenv("LD_LIBRARY_PATH_ORIG", "/user/lib")
+    app_main.clean_child_env()
+    assert os.environ["LD_LIBRARY_PATH"] == "/user/lib"
+    app_main.clean_child_env()
+    assert "LD_LIBRARY_PATH" not in os.environ
+
+
 def test_no_wg_raises(monkeypatch):
     monkeypatch.setenv(rust_engine.ENV, "off")
     with pytest.raises(FileNotFoundError):

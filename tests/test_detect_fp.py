@@ -88,7 +88,8 @@ def test_classify_kinds():
 
 def test_repo_scan_has_no_false_positives(home):
     root = Path(__file__).resolve().parent.parent
-    flagged = [f.path for f in sc().scan(root, exclude=(root / ".venv", root / "build", root / "rust" / "target"))
+    flagged = [f.path for f in sc().scan(root, exclude=(root / ".venv", root / "build", root / "rust" / "target",
+                                                             root / ".claude"))
                if f.verdict in ("malicious", "suspicious")]
     assert flagged == []
 

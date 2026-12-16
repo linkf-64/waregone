@@ -28,14 +28,21 @@ NOT_IN_RUST = "not in the Rust scanner yet"
 
 
 def find_rust_binary(name: str) -> Path | None:
-    """A Rust program of this project: the repository build, ~/.local/bin, or PATH."""
-    if sys.platform == "win32" and not name.endswith(".exe"):
-        name += ".exe"
+    """A Rust program of this project: in the built app, the repository build,
+    ~/.local/bin, or PATH.
+
+    WireGuard also has a program with the name `wg`. Thus PATH is searched only for
+    `waregone-wg` (the name that the Linux packages use), not for `wg`.
+    """
+    exe = ".exe" if sys.platform == "win32" and not name.endswith(".exe") else ""
     root = Path(__file__).resolve().parent.parent
-    for c in (root / "rust" / "target" / "release" / name, Path.home() / ".local" / "bin" / name):
+    places = [root / "rust" / "target" / "release" / (name + exe), Path.home() / ".local" / "bin" / (name + exe)]
+    if getattr(sys, "frozen", False):  # the app and its Rust programs have the same version
+        places.insert(0, Path(sys.executable).resolve().parent / "bin" / (name + exe))
+    for c in places:
         if c.is_file() and os.access(c, os.X_OK):
             return c
-    w = shutil.which(name)
+    w = shutil.which(("waregone-wg" if name == "wg" else name) + exe)
     return Path(w) if w else None
 
 

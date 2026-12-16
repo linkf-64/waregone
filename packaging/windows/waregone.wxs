@@ -1,0 +1,45 @@
+<!-- The Windows installer (WiX 5). scripts/build-msi.ps1 builds it from dist\waregone. -->
+<Wix xmlns="http://wixtoolset.org/schemas/v4/wxs">
+  <Package Name="Waregone" Manufacturer="Waregone" Version="$(Version)" Scope="perMachine"
+           UpgradeCode="7C1E0B0C-5B0E-4B57-9C0B-6A3B0D6E2F41">
+    <MajorUpgrade DowngradeErrorMessage="A newer version of Waregone is already installed." />
+    <MediaTemplate EmbedCab="yes" />
+    <Icon Id="AppIcon" SourceFile="packaging\build-icons\waregone.ico" />
+    <Property Id="ARPPRODUCTICON" Value="AppIcon" />
+    <Property Id="ARPNOMODIFY" Value="1" />
+
+    <!-- The app is in the subfolder "app": the service for all users (`wg-agent service
+         install` with the option for the system) keeps its own copy of wg-agent.exe in
+         %ProgramFiles%\Waregone. -->
+    <StandardDirectory Id="ProgramFiles64Folder">
+      <Directory Id="WaregoneRoot" Name="Waregone">
+        <Directory Id="INSTALLFOLDER" Name="app" />
+      </Directory>
+    </StandardDirectory>
+
+    <Feature Id="Main">
+      <Files Directory="INSTALLFOLDER" Include="dist\waregone\**" />
+      <Component Id="StartMenu" Directory="ProgramMenuFolder">
+        <Shortcut Id="AppShortcut" Name="Waregone" Target="[INSTALLFOLDER]waregone.exe"
+                  WorkingDirectory="INSTALLFOLDER" Icon="AppIcon"
+                  Description="Malware scanner, ransomware guard and file recovery" />
+        <RegistryValue Root="HKLM" Key="Software\Waregone" Name="InstallFolder" Type="string"
+                       Value="[INSTALLFOLDER]" KeyPath="yes" />
+      </Component>
+    </Feature>
+
+    <!-- Before the files go away: stop the agent of this user. On a real uninstall (not an
+         upgrade), also remove its login start and the service for all users. -->
+    <CustomAction Id="StopAgent" Directory="INSTALLFOLDER" Execute="deferred" Impersonate="yes" Return="ignore"
+                  ExeCommand="&quot;[INSTALLFOLDER]bin\wg-agent.exe&quot; stop" />
+    <CustomAction Id="RemoveLoginStart" Directory="INSTALLFOLDER" Execute="deferred" Impersonate="yes" Return="ignore"
+                  ExeCommand="&quot;[INSTALLFOLDER]bin\wg-agent.exe&quot; service uninstall" />
+    <CustomAction Id="RemoveService" Directory="INSTALLFOLDER" Execute="deferred" Impersonate="no" Return="ignore"
+                  ExeCommand="&quot;[INSTALLFOLDER]bin\wg-agent.exe&quot; service uninstall --system" />
+    <InstallExecuteSequence>
+      <Custom Action="StopAgent" Before="RemoveFiles" Condition="REMOVE=&quot;ALL&quot;" />
+      <Custom Action="RemoveLoginStart" After="StopAgent" Condition="REMOVE=&quot;ALL&quot; AND NOT UPGRADINGPRODUCTCODE" />
+      <Custom Action="RemoveService" After="RemoveLoginStart" Condition="REMOVE=&quot;ALL&quot; AND NOT UPGRADINGPRODUCTCODE" />
+    </InstallExecuteSequence>
+  </Package>
+</Wix>

@@ -32,19 +32,7 @@ done
 mkdir -p "$ICON_DIR/scalable/apps"
 cp packaging/build-icons/waregone.svg "$ICON_DIR/scalable/apps/waregone.svg"
 
-cat > "$DESK" <<DESKTOP
-[Desktop Entry]
-Type=Application
-Name=Waregone
-GenericName=Malware Scanner
-Comment=Find malware and rootkits, stop ransomware, recover encrypted files
-Exec=$APP/waregone
-Icon=waregone
-Terminal=false
-Categories=System;Security;
-Keywords=malware;virus;antivirus;ransomware;rootkit;scanner;security;
-StartupWMClass=waregone
-DESKTOP
+sed "s|^Exec=.*|Exec=$APP/waregone|" packaging/linux/waregone.desktop > "$DESK"
 update-desktop-database "$HOME/.local/share/applications" 2>/dev/null || true
 gtk-update-icon-cache -q "$ICON_DIR" 2>/dev/null || true
 echo "Installed. Open Waregone from the application menu, or run: $BIN"

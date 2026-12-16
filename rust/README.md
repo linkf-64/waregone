@@ -150,7 +150,7 @@ One JSON object per line:
 ## The desktop app uses `wg`
 
 The app scans with `wg` when it finds the program (`rust/target/release/wg`,
-`~/.local/bin/wg` or PATH; `WAREGONE_WG` sets the path, `WAREGONE_WG=off` turns it off).
+`~/.local/bin/wg`, or `waregone-wg` in PATH; WireGuard also has a `wg`; `WAREGONE_WG` sets the path, `WAREGONE_WG=off` turns it off).
 Settings > Scan engine: "Automatic" or "Python only". `waregone/rust_engine.py`:
 
 1. `wg scan --jsonl` scans all files on all CPUs.

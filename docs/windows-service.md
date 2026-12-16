@@ -1,8 +1,8 @@
 # Windows service for all users
 
-> **UNTESTED ON REAL WINDOWS.** The code builds for Windows and the pure logic has tests on
-> Linux. The CI job on `windows-latest` runs the install test. Check the list at the end
-> on a real computer before you trust it.
+> **Tested only in CI.** The CI job on `windows-latest` (Windows Server) installs, starts,
+> stops and removes the service. Nobody has tested it on a normal Windows PC. Do the checks
+> at the end on a real computer before you trust it.
 
 ## What it is
 
