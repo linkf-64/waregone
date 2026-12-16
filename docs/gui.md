@@ -34,12 +34,13 @@ If `WAREGONE_HOME` is not set, Waregone uses `~/.waregone`.
 
 ### Dashboard
 
-The dashboard shows four cards.
+The dashboard shows five cards.
 
 * Real-time protection: on, off, or not available.
+* Background agent: service status and alert count.
 * Last scan: time, result and number of files.
 * Quarantine: number of items.
-* Signatures: number of hashes and rule files.
+* Signatures: distinct hashes, rule files, last successful update and recent errors. The dashboard warns you after seven days.
 
 Two buttons start a scan.
 
@@ -54,15 +55,22 @@ Two buttons start a scan.
 4. Watch the file count and the current file. Click **Cancel** to stop.
 
 The table shows each finding with its verdict colour, score, path and reasons.
-Clean files are counted but not listed.
-Use the **Show** list to filter by verdict.
+The table shows up to 100 clean files with incomplete checks. The totals include all files.
+**View errors** lists file and rule errors. **Retry errors** checks failed paths again and keeps earlier threats.
+The dashboard shows **Scan incomplete** if checks failed or stopped early.
+Select **Partly checked** in the **Show** list to see files with incomplete checks.
 
-Select a row and use one of these buttons.
+Select a row for these actions.
 
 * **Quarantine selected**: moves the file into the vault. The application asks first.
 * **Open containing folder**: opens the folder in your file manager.
 * **Copy SHA-256**: copies the hash to the clipboard.
-* **Export JSON report...**: saves all findings to a JSON file.
+
+You can export the scan without a selection.
+
+* **Export JSON report...**: saves the list of results.
+* **Full JSON report...** adds the app and schema versions, targets, threshold, UTC times, engine, status, counts and errors.
+  The report states how many partial rows the table omitted.
 
 ### Quarantine
 
@@ -136,7 +144,7 @@ The application opens only `http` and `https` links.
 | Break weak crypto | You have one original file and its encrypted copy. |
 
 The application refuses an output folder that is the encrypted folder, inside it, or a parent of it.
-Recovery never changes the encrypted originals.
+Recovery never changes the encrypted originals. **Cancel** stops recovery between files. Waregone keeps the files it already wrote.
 
 If the module `waregone.recovery` is missing, the page shows "not available in this build".
 Basic mode still works.
@@ -170,8 +178,11 @@ Long jobs show progress and have a **Cancel** button.
 
 ## Linux desktop entry
 
-Waregone does not install a desktop entry.
-To make one, save this text as `~/.local/share/applications/waregone.desktop`.
+The Linux installer adds Waregone to the application menu. See the [installation guide](app.md).
+
+Use the manual steps only if you run Waregone from source without the installer.
+
+1. Save this text as `~/.local/share/applications/waregone.desktop`.
 
 ```ini
 [Desktop Entry]
@@ -184,8 +195,7 @@ Terminal=false
 Categories=System;Security;
 ```
 
-Make sure that `waregone` is in your `PATH`.
-If you use a virtual environment, write the full path to `waregone` in the `Exec` line.
+2. Set `Exec` to the full path of your `waregone` command followed by `gui`.
 
 ## Limits
 

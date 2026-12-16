@@ -25,6 +25,7 @@ import sys
 from dataclasses import asdict, dataclass
 from datetime import datetime, timezone
 from pathlib import Path
+from typing import Callable
 
 log = logging.getLogger(__name__)
 
@@ -487,7 +488,8 @@ def _safe_rel(rel_path, path_cls=Path):
     return rel
 
 
-def restore_from_snapshot(snap: Snapshot, rel_path: Path, out_dir: Path) -> list[Path]:
+def restore_from_snapshot(snap: Snapshot, rel_path: Path, out_dir: Path, *,
+                          cancelled: Callable[[], bool] = lambda: False) -> list[Path]:
     """Copy a file or folder out of a snapshot into `out_dir` (read-only on the snapshot).
 
     `rel_path` is relative to the snapshot root. The tree is kept under `out_dir`.
@@ -527,11 +529,16 @@ def restore_from_snapshot(snap: Snapshot, rel_path: Path, out_dir: Path) -> list
     if src.is_symlink():
         raise SnapshotError("The path is a symbolic link; Waregone does not follow links in snapshots.")
     if src.is_file():
-        _copy(src, out_dir / rel)
+        if not cancelled():
+            _copy(src, out_dir / rel)
     else:
         for dirpath, dirnames, filenames in os.walk(src, followlinks=False):
+            if cancelled():
+                return written
             dirnames[:] = [d for d in dirnames if not (Path(dirpath) / d).is_symlink()]
             for fn in filenames:
+                if cancelled():
+                    return written
                 s = Path(dirpath) / fn
                 if s.is_symlink() or not s.is_file():
                     continue

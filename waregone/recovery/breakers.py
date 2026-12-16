@@ -27,7 +27,7 @@ from __future__ import annotations
 
 from dataclasses import asdict, dataclass, field
 from pathlib import Path
-from typing import Iterable
+from typing import Callable, Iterable
 
 from ..util import iter_files
 from ._common import verify_magic
@@ -226,7 +226,8 @@ def try_all(original: bytes, encrypted: bytes,
 
 
 def decrypt_files(result: BreakResult, enc_dir: Path, out_dir: Path,
-                  appended_ext: str | None = None) -> list[dict]:
+                  appended_ext: str | None = None, *,
+                  cancelled: Callable[[], bool] = lambda: False) -> list[dict]:
     """Decrypt files under `enc_dir` into `out_dir` and check each output by file magic.
 
     Status per file:
@@ -246,6 +247,8 @@ def decrypt_files(result: BreakResult, enc_dir: Path, out_dir: Path,
     out_res = out_dir.resolve()
     results: list[dict] = []
     for p in iter_files(enc_dir):
+        if cancelled():
+            break
         if out_res in p.resolve().parents:
             continue
         if appended_ext and not p.name.lower().endswith(appended_ext.lower()):

@@ -72,6 +72,8 @@ class HybridScan:
         self.exclude = tuple(Path(e) for e in exclude)
         self.scanner = scanner or Scanner(threshold=threshold)
         self.errors: list[str] = []
+        self.error_paths: list[str] = []
+        self.rule_errors: list[str] = []
         self.deep = 0
         self.notes = ""
 
@@ -112,8 +114,10 @@ class HybridScan:
                             sc._verdict(f)
                         yield f
                     elif kind == "error":
+                        self.error_paths.append(msg["path"])
                         self.errors.append(f"{msg['path']}: {msg['message']}")
                     elif kind == "done":
+                        self.rule_errors = msg.get("rule_errors", [])
                         done = True
             finally:
                 if proc.poll() is None:

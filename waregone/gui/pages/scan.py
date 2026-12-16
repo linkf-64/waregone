@@ -2,14 +2,20 @@
 from __future__ import annotations
 
 import json
+import os
+import tempfile
 import time
+from datetime import datetime, timezone
 from pathlib import Path
 from typing import Any
 
 from PySide6.QtCore import Qt, QUrl, Signal
 from PySide6.QtGui import QDesktopServices, QGuiApplication
-from PySide6.QtWidgets import (QComboBox, QHBoxLayout, QLabel, QListWidget, QProgressBar,
-                               QPushButton, QSpinBox, QTableWidgetItem, QVBoxLayout)
+from PySide6.QtWidgets import (QComboBox, QDialog, QHBoxLayout, QLabel, QListWidget,
+                               QPlainTextEdit, QProgressBar, QPushButton, QSpinBox,
+                               QTableWidgetItem, QVBoxLayout)
+
+from waregone import __version__
 
 from .. import dialogs
 from ..settings import Settings
@@ -17,7 +23,7 @@ from ..widgets import Page, heading, make_table, muted, verdict_item
 from ..workers import Worker, scan_task, start_worker
 
 COLS = ["Verdict", "Score", "Path", "Reasons", "Status"]
-FILTERS = ["All", "malicious", "suspicious", "error"]
+FILTERS = ["All", "malicious", "suspicious", "error", "Partly checked"]
 
 
 class ScanPage(Page):
@@ -32,7 +38,9 @@ class ScanPage(Page):
         self.settings = settings
         self.findings: list[Any] = []
         self._worker: Worker | None = None
-        self._clean = 0
+        self.summary: dict = {}
+        self._retry = False
+        self._report: dict = {}
         lay = QVBoxLayout(self)
         lay.addWidget(heading("Scan"))
 
@@ -56,11 +64,17 @@ class ScanPage(Page):
         self.threshold.setValue(int(settings.get("threshold")))
         self.threshold.setToolTip("A file is malicious when its score reaches this value.")
         ctl.addWidget(self.threshold)
+        self.retry_btn = QPushButton("Retry errors")
+        self.retry_btn.setEnabled(False)
+        self.errors_btn = QPushButton("View errors")
+        self.errors_btn.setEnabled(False)
         self.start_btn = QPushButton("Start scan")
         self.cancel_btn = QPushButton("Cancel")
         self.cancel_btn.setEnabled(False)
         ctl.addWidget(self.start_btn)
         ctl.addWidget(self.cancel_btn)
+        ctl.addWidget(self.errors_btn)
+        ctl.addWidget(self.retry_btn)
         ctl.addStretch(1)
         ctl.addWidget(QLabel("Show:"))
         self.filter = QComboBox()
@@ -74,6 +88,7 @@ class ScanPage(Page):
         self.status = QLabel("Ready.")
         self.status.setTextInteractionFlags(Qt.TextInteractionFlag.TextSelectableByMouse)
         lay.addWidget(self.progress)
+        self.status.setWordWrap(True)
         lay.addWidget(self.status)
 
         self.table = make_table(COLS, stretch_col=3)
@@ -87,8 +102,11 @@ class ScanPage(Page):
         for b in (self.quar_btn, self.open_btn, self.copy_btn, self.export_btn):
             act.addWidget(b)
         act.addStretch(1)
+        self.full_btn = QPushButton("Full JSON report...")
+        self.full_btn.setEnabled(False)
+        act.addWidget(self.full_btn)
         lay.addLayout(act)
-        lay.addWidget(muted("Clean files are counted but not listed."))
+        lay.addWidget(muted("The table shows up to 100 partly checked clean files. The totals include all files."))
 
         self.add_files_btn.clicked.connect(self.add_files)
         self.add_folder_btn.clicked.connect(self.add_folder)
@@ -99,7 +117,10 @@ class ScanPage(Page):
         self.quar_btn.clicked.connect(self.quarantine_selected)
         self.open_btn.clicked.connect(self.open_folder)
         self.copy_btn.clicked.connect(self.copy_sha)
-        self.export_btn.clicked.connect(self.export_json)
+        self.export_btn.clicked.connect(lambda: self.export_json())
+        self.full_btn.clicked.connect(lambda: self.export_json(full=True))
+        self.retry_btn.clicked.connect(self.retry_errors)
+        self.errors_btn.clicked.connect(self.show_errors)
 
     # ----- state -----
     @property
@@ -148,15 +169,45 @@ class ScanPage(Page):
             return False
         self.findings.clear()
         self.table.setRowCount(0)
-        self._clean = 0
+        self.summary = {}
+        self._retry = False
         self.settings.set("threshold", self.threshold.value())
+        self._report = {"schema_version": 1, "app_version": __version__,
+                        "targets": list(map(str, paths)), "threshold": self.threshold.value(),
+                        "started_at": datetime.now(timezone.utc).isoformat()}
+        self._engine = str(self.settings.get("scan_engine"))
+        return self._run(paths)
+
+    def show_errors(self) -> None:
+        errors = self.summary["errors"] + self.summary["rule_errors"]
+        dialog = QDialog(self)
+        dialog.setWindowTitle("Scan errors")
+        layout = QVBoxLayout(dialog)
+        details = QPlainTextEdit(dialog)
+        details.setReadOnly(True)
+        details.setPlainText("\n".join(errors))
+        layout.addWidget(details)
+        dialog.resize(640, 360)
+        dialog.exec()
+        dialog.deleteLater()
+
+    def retry_errors(self) -> bool:
+        if self.busy or not self.summary.get("retry_paths"):
+            return False
+        self._retry = True
+        self._retry_start = len(self.findings)
+        return self._run([Path(path) for path in self.summary["retry_paths"]])
+
+    def _run(self, paths: list[Path]) -> bool:
+        self.status.setToolTip("")
         self._set_busy(True)
         self.progress.setRange(0, 0)
         self.status.setText("Starting...")
         vault = self.settings.vault
+        limit = 100 - self.summary.get("partial_rows", 0)
         self._worker = start_worker(
-            scan_task(paths, self.threshold.value(), exclude=(vault,),
-                      engine=str(self.settings.get("scan_engine"))),
+            scan_task(paths, self._report["threshold"], exclude=(vault,), engine=self._engine,
+                      retry=self._retry, partial_limit=limit),
             on_item=self._on_finding, on_progress=self._on_progress,
             on_done=self._on_done, on_error=self._on_error, on_finished=self._on_finished)
         return True
@@ -168,8 +219,14 @@ class ScanPage(Page):
             self.status.setText("Cancelling...")
 
     def _set_busy(self, busy: bool) -> None:
+        for button in (self.add_folder_btn, self.add_files_btn, self.clear_btn, self.threshold, self.quar_btn):
+            button.setEnabled(not busy)
         self.start_btn.setEnabled(not busy)
         self.cancel_btn.setEnabled(busy)
+        self.retry_btn.setEnabled(not busy and bool(self.summary.get("retry_paths")))
+        self.errors_btn.setEnabled(not busy and bool(self.summary.get("errors") or self.summary.get("rule_errors")))
+        self.full_btn.setEnabled(not busy and bool(self.summary))
+        self.export_btn.setEnabled(not busy)
         self.scan_state_changed.emit(busy)
 
     def _on_progress(self, count: int, current: str) -> None:
@@ -190,35 +247,82 @@ class ScanPage(Page):
         path = QTableWidgetItem(f.path)
         path.setData(Qt.ItemDataRole.UserRole, f.sha256)
         self.table.setItem(r, 2, path)
-        self.table.setItem(r, 3, QTableWidgetItem("; ".join(f.reasons)))
-        self.table.setItem(r, 4, QTableWidgetItem(status))
-        self.table.setRowHidden(r, not self._row_visible(f.verdict))
+        self.table.setItem(r, 3, QTableWidgetItem("; ".join(f.reasons + f.partial)))
+        self.table.setItem(r, 4, QTableWidgetItem(status or ("Partly checked" if f.partial else "")))
+        self.table.setRowHidden(r, not self._row_visible(f))
 
-    def _row_visible(self, verdict: str) -> bool:
+    def _row_visible(self, finding: Any) -> bool:
         flt = self.filter.currentText()
-        return flt == "All" or flt == verdict
+        if flt == "Partly checked":
+            return bool(finding.partial)
+        return flt == "All" or flt == finding.verdict
 
     def apply_filter(self) -> None:
         """Hide rows that do not match the verdict filter."""
-        for r in range(self.table.rowCount()):
-            self.table.setRowHidden(r, not self._row_visible(self.table.item(r, 0).text()))
+        for row, finding in enumerate(self.findings):
+            self.table.setRowHidden(row, not self._row_visible(finding))
+
+    def _merge_retry(self, summary: dict) -> None:
+        previous = self.summary
+        # Replace failed attempts only. Keep existing rows and their quarantine state.
+        pending = summary.pop("pending", set())
+        for path, message in zip(previous["retry_paths"], previous["errors"]):
+            if path in pending:
+                summary["errors"].insert(len(summary["retry_paths"]), message)
+                summary["retry_paths"].append(path)
+        for row in reversed(range(self._retry_start)):
+            item = self.findings[row]
+            if item.verdict != "error":
+                continue
+            if item.path in pending:
+                summary["file_errors"] += 1
+                summary["scanned"] += 1
+            else:
+                self.table.removeRow(row)
+                del self.findings[row]
+        summary["scanned"] += previous["scanned"] - previous["file_errors"]
+        for key in ("clean", "threats", "partial"):
+            summary[key] += previous[key]
+        summary["partial_rows"] += previous["partial_rows"]
+        summary["rule_errors"] = list(dict.fromkeys(previous["rule_errors"] + summary["rule_errors"]))
+        if previous["engine"] != summary["engine"]:
+            summary["engine"] = "mixed"
+        # A retry cannot complete an interrupted original scan or correct a process failure.
+        summary["original_cancelled"] = previous.get("original_cancelled", previous["cancelled"])
+        summary["cancelled"] |= summary["original_cancelled"]
+        summary["errors"].extend(previous["errors"][len(previous["retry_paths"]):])
 
     def _on_done(self, summary: dict) -> None:
-        result = "Cancelled" if summary["cancelled"] else (
-            f"{summary['threats']} threat(s) found" if summary["threats"] else "No threats found")
+        if self._retry:
+            self._merge_retry(summary)
+        self.summary = summary
+        self._report["ended_at"] = datetime.now(timezone.utc).isoformat()
         errs = len(summary["errors"])
-        engine = " Engine: Rust + Python." if summary.get("engine") == "rust" else ""
-        self.status.setText(f"{result}. Files scanned: {summary['scanned']}"
-                            + (f". Errors: {errs}." if errs else ".") + engine)
-        if errs:
-            self.status.setToolTip("\n".join(summary["errors"]))
-        if not summary["cancelled"]:
-            self.settings.set("last_scan", {"time": time.strftime("%Y-%m-%d %H:%M"),
-                                            "result": result, "scanned": summary["scanned"],
-                                            "threats": summary["threats"]})
+        partial = summary["partial"]
+        rules = len(summary["rule_errors"])
+        summary["complete"] = not (summary["cancelled"] or errs or partial or rules)
+        if summary["cancelled"]:
+            result = "Cancelled"
+        elif not summary["complete"]:
+            result = "Scan incomplete"
+        else:
+            result = f"{summary['threats']} threat(s) found" if summary["threats"] else "No threats found"
+        engine = " Engine: Rust + Python." if summary["engine"] != "python" else ""
+        self.status.setText(f"{result}. Files scanned: {summary['scanned']}. Threats: {summary['threats']}. "
+                            f"Errors: {errs}. Partly checked: {partial}. Rule errors: {rules}." + engine)
+        self.status.setToolTip("\n".join((summary["errors"] + summary["rule_errors"])[:10]))
+        self.settings.set("last_scan", {"time": time.strftime("%Y-%m-%d %H:%M"),
+                                        "result": result, "scanned": summary["scanned"],
+                                        "errors": errs, "partial": partial, "rule_errors": rules,
+                                        "complete": summary["complete"], "threats": summary["threats"]})
         self.scan_finished.emit(summary)
 
     def _on_error(self, msg: str) -> None:
+        if self._retry:
+            # The worker failed before it could supply counts. Keep the last consistent report.
+            while len(self.findings) > self._retry_start:
+                self.findings.pop()
+                self.table.removeRow(len(self.findings))
         self.status.setText(f"Scan failed: {msg}")
 
     def _on_finished(self) -> None:
@@ -232,8 +336,7 @@ class ScanPage(Page):
         return sorted({i.row() for i in self.table.selectedIndexes()})
 
     def _finding_for_row(self, r: int) -> Any | None:
-        path = self.table.item(r, 2).text()
-        return next((f for f in self.findings if f.path == path), None)
+        return self.findings[r] if 0 <= r < len(self.findings) else None
 
     def quarantine_selected(self) -> None:
         """Move the selected files into the quarantine vault (after confirmation)."""
@@ -275,15 +378,34 @@ class ScanPage(Page):
             QGuiApplication.clipboard().setText(
                 str(self.table.item(rows[0], 2).data(Qt.ItemDataRole.UserRole) or ""))
 
-    def export_json(self, dest: str | None = None) -> bool:
+    def export_json(self, dest: str | None = None, *, full: bool = False) -> bool:
         """Write all listed findings to a JSON file."""
-        dest = dest or dialogs.save_file(self, "Export report", "waregone-report.json",
+        if full and (self.busy or not self.summary):
+            return False
+        default_name = "waregone-full-report.json" if full else "waregone-report.json"
+        dest = dest or dialogs.save_file(self, "Export report", default_name,
                                          "JSON (*.json)")
         if not dest:
             return False
+        findings = [f.to_dict() for f in self.findings]
+        data: list | dict = findings
+        if full:
+            summary = self.summary
+            status = "complete" if summary["complete"] else "incomplete"
+            counts = {key: summary[key] for key in ("scanned", "clean", "threats", "partial")}
+            counts["errors"] = len(summary["errors"])
+            data = {**self._report, "engine": summary["engine"], "counts": counts,
+                    "status": "cancelled" if summary["cancelled"] else status,
+                    "errors": summary["errors"], "rule_errors": summary["rule_errors"],
+                    "partial_rows_omitted": summary["partial"] - sum(bool(f.partial) for f in self.findings),
+                    "findings": findings}
+        # Publish only a completely written report, even if the disk fills up.
         try:
-            Path(dest).write_text(json.dumps([f.to_dict() for f in self.findings], indent=2),
-                                  encoding="utf-8")
+            with tempfile.TemporaryDirectory(dir=Path(dest).parent) as folder:
+                temp_path = Path(folder) / "report.json"
+                with temp_path.open("w", encoding="utf-8") as stream:
+                    json.dump(data, stream, indent=2)
+                os.replace(temp_path, dest)
         except OSError as exc:
             dialogs.error(self, "Export failed", str(exc))
             return False

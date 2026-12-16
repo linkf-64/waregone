@@ -393,7 +393,7 @@ fn scan_jsonl(scanner: &Scanner, paths: &[PathBuf], exclude: &[PathBuf], jobs: u
     }
     let flagged = flagged.into_inner();
     let done = json!({"type": "done", "scanned": scanned.into_inner(),
-                      "threats": flagged, "errors": errors});
+                      "threats": flagged, "errors": errors, "rule_errors": scanner.rule_errors});
     let _ = tx.send(done.to_string());
     drop(tx);
     if !writer.join().unwrap_or(false) {

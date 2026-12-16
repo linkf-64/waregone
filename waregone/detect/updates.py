@@ -27,9 +27,12 @@ from __future__ import annotations
 
 import hashlib
 import io
+import json
 import os
 import re
 import shutil
+import tempfile
+import time
 import urllib.error
 import urllib.request
 import zipfile
@@ -150,7 +153,6 @@ def _read_hash_file(path: Path) -> dict[str, str]:
 
 def parse_loldrivers(data: bytes) -> dict[str, str]:
     """sha256 -> "category: name" from the LOLDrivers JSON. Raises UpdateError if the format is wrong."""
-    import json
     try:
         entries = json.loads(data.decode("utf-8", errors="replace"))
     except ValueError as e:
@@ -195,8 +197,45 @@ def _safe_name(s: str) -> str:
     return re.sub(r"[^A-Za-z0-9_.-]", "_", s)[:60] or "rules"
 
 
+def update_status(dest: Path) -> dict:
+    """Read the last update attempt, including the last complete success."""
+    try:
+        status = json.loads((dest / "update.json").read_text(encoding="utf-8"))
+    except (OSError, ValueError):
+        return {}
+    if not isinstance(status, dict) or not isinstance(status.get("errors"), list):
+        return {}
+    return status
+
+
+def _save_status(dest: Path, errors: list[str]) -> None:
+    now = time.time()
+    good = update_status(dest).get("success") if errors else now
+    status = {"attempt": now, "success": good, "errors": errors}
+    with tempfile.NamedTemporaryFile(dir=dest, delete=False, mode="w", encoding="utf-8") as tmp:
+        json.dump(status, tmp)
+    try:
+        os.replace(tmp.name, dest / "update.json")
+    finally:
+        Path(tmp.name).unlink(missing_ok=True)
+
+
 def update_signatures(dest: Path | None = None, sources: list[str] | None = None,
                       progress: Callable[[str], None] | None = None) -> dict:
+    """Install signatures and remember the outcome for the dashboard."""
+    dest = Path(dest) if dest else user_signature_dir()
+    dest.mkdir(parents=True, exist_ok=True)
+    try:
+        result = _install_signatures(dest, sources, progress)
+    except OSError as exc:
+        _save_status(dest, [str(exc)])
+        raise
+    _save_status(dest, result["errors"])
+    return result
+
+
+def _install_signatures(dest: Path, sources: list[str] | None,
+                       progress: Callable[[str], None] | None = None) -> dict:
     """Download signatures and install them atomically.
 
     Returns {"rules": installed rule files, "hashes": total hashes, "errors": [...],
@@ -204,7 +243,6 @@ def update_signatures(dest: Path | None = None, sources: list[str] | None = None
     the data of other sources. Nothing is deleted when every source fails.
     """
     say = progress or (lambda _m: None)
-    dest = Path(dest) if dest else user_signature_dir()
     errors: list[str] = []
     dropped: list[str] = []
     new_hashes: dict[str, str] = {}
@@ -214,7 +252,6 @@ def update_signatures(dest: Path | None = None, sources: list[str] | None = None
     failed_prefixes: list[str] = []
     rules_attempted = False
     hashes_ok = False
-    dest.mkdir(parents=True, exist_ok=True)
 
     for src in load_sources(sources):
         kind, raw_url = _parse_source(src)
@@ -274,6 +311,10 @@ def update_signatures(dest: Path | None = None, sources: list[str] | None = None
                 errors.append(f"{shown}: not a zip file")
                 failed_prefixes.append(prefix)
                 continue
+        if not files:
+            errors.append(f"{shown}: no rule files found")
+            failed_prefixes.append(prefix)
+            continue
         tmp_dir = dest / ".check"
         tmp_dir.mkdir(exist_ok=True)
         try:

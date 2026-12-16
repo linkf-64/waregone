@@ -328,15 +328,21 @@ class RecoveryPage(Page):
         if self._worker:
             return False
         self._set_action_busy(True)
-        self._worker = start_worker(fn, on_item=self.log.appendPlainText, on_done=self._on_action_done,
+
+        def run(ctx: TaskContext):
+            lines = fn(ctx)
+            return lines, ctx.cancelled
+
+        self._worker = start_worker(run, on_item=self.log.appendPlainText, on_done=self._on_action_done,
                                     on_error=lambda m: self.log.appendPlainText(f"FAILED: {m}"),
                                     on_finished=self._on_idle)
         return True
 
-    def _on_action_done(self, lines: Any) -> None:
+    def _on_action_done(self, result: tuple[list[str], bool]) -> None:
+        lines, cancelled = result
         for ln in lines or []:
             self.log.appendPlainText(str(ln))
-        self.log.appendPlainText("Done.")
+        self.log.appendPlainText("Cancelled." if cancelled else "Done.")
 
     def _cancel_action(self) -> None:
         if self._worker:
@@ -362,7 +368,7 @@ class RecoveryPage(Page):
 
         def task(ctx: TaskContext):
             ctx.item(f"Restoring {rel} from snapshot {getattr(snap, 'id', '?')} ...")
-            files = mod.restore_from_snapshot(snap, rel, out)
+            files = mod.restore_from_snapshot(snap, rel, out, cancelled=lambda: ctx.cancelled)
             return [f"Restored {len(files)} file(s) into {out}"]
 
         return self._run_action(task)
@@ -378,7 +384,7 @@ class RecoveryPage(Page):
             n = 0
             for p in iter_files(enc):
                 if ctx.cancelled:
-                    return ["Cancelled."]
+                    break
                 sub = out / p.relative_to(enc).parent
                 r = mod.salvage_file(p, sub)
                 n += 1
@@ -415,7 +421,7 @@ class RecoveryPage(Page):
                 ctx.item(f"Found weak scheme: {getattr(r, 'method', '?')}"
                          + ("" if getattr(r, "verified", True) else " (unconfirmed)"))
                 if hasattr(br, "decrypt_files"):
-                    res = br.decrypt_files(r, enc, out, ext)
+                    res = br.decrypt_files(r, enc, out, ext, cancelled=lambda: ctx.cancelled)
                     kept = [x for x in res if x.get("status") in ("ok", "unverified", "partial")]
                     lines = [f"Decrypted {len(kept)}/{len(res)} file(s) into {out}."]
                     lines += [f"{x['status']}: {x['file']}" for x in res
@@ -426,7 +432,7 @@ class RecoveryPage(Page):
                 done = 0
                 for p in iter_files(enc):
                     if ctx.cancelled:
-                        return ["Cancelled."]
+                        break
                     if ext and not p.name.lower().endswith(ext.lower()):
                         continue
                     name = ransomware.original_name(p, ext)
@@ -440,7 +446,7 @@ class RecoveryPage(Page):
                 return ["No repeating XOR key found. This looks like strong encryption: it cannot be "
                         f"decrypted without the key. Check {ransomware.NO_MORE_RANSOM}"]
             ctx.item(f"Recovered a {len(key)}-byte XOR key.")
-            res = ransomware.decrypt_folder(key, enc, out, ext)
+            res = ransomware.decrypt_folder(key, enc, out, ext, cancelled=lambda: ctx.cancelled)
             bad = [r["file"] for r in res if r["status"] == "mismatch"]
             return [f"Decrypted {len(res) - len(bad)}/{len(res)} file(s) into {out}."] + \
                    [f"Could not verify: {f}" for f in bad]

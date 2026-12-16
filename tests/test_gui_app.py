@@ -370,7 +370,7 @@ def install_fake_recovery(monkeypatch, record):
                              DecryptorInfo("Evil", "V", "javascript:alert(1)", "")],
                             ["Isolate the machine."])
 
-    def restore_from_snapshot(snap, rel_path, out_dir):
+    def restore_from_snapshot(snap, rel_path, out_dir, *, cancelled):
         record.append(("snap", snap.id, rel_path, out_dir))
         return [Path(out_dir) / "r.txt"]
 

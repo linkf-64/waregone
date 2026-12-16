@@ -33,6 +33,8 @@ Waregone can help only with snapshots, backups, weak schemes and released keys.<
 class SettingsPage(Page):
     """Edit application settings."""
 
+    signatures_changed = Signal()
+
     theme_changed = Signal(str)
     vault_changed = Signal()
 
@@ -147,6 +149,7 @@ class SettingsPage(Page):
     def _idle(self) -> None:
         self._worker = None
         self.update_btn.setEnabled(backend.update_signatures() is not None)
+        self.signatures_changed.emit()
 
     def shutdown(self) -> None:
         """Cancel a running update."""

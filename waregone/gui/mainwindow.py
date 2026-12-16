@@ -77,6 +77,7 @@ class MainWindow(QMainWindow):
         self.scan.vault_changed.connect(self.refresh_dashboard)
         self.quarantine.changed.connect(self.refresh_dashboard)
         self.settings_page.vault_changed.connect(self.refresh_dashboard)
+        self.settings_page.signatures_changed.connect(self.refresh_dashboard)
         self.settings_page.theme_changed.connect(self._theme_changed)
         self.realtime.state_changed.connect(self._protection_changed)
         if self.realtime.available:

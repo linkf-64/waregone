@@ -3,6 +3,7 @@ from __future__ import annotations
 
 import tempfile
 import time
+from functools import lru_cache
 from pathlib import Path
 
 from PySide6.QtCore import Signal
@@ -24,25 +25,54 @@ def quick_scan_targets() -> list[Path]:
     return out
 
 
-def signature_info() -> tuple[str, str]:
-    """Return (summary, detail) about the signature files in use."""
-    from waregone import scanner
+@lru_cache(maxsize=1)
+def _hash_count(files: tuple[tuple[Path, int, int], ...]) -> int:
+    """Count distinct hashes only when a source file changes."""
+    from waregone.scanner import _read_hashes
 
-    hashes = getattr(scanner, "DEFAULT_HASHES", None)
-    rules = getattr(scanner, "DEFAULT_RULES", None)
-    n_hash = n_rules = 0
-    updated = "unknown"
+    hashes: dict[str, str] = {}
+    for path, _, _ in files:
+        _read_hashes(path, hashes)
+    return len(hashes)
+
+
+def _local_time(timestamp: float | None) -> str:
     try:
-        if hashes and Path(hashes).exists():
-            n_hash = sum(1 for ln in Path(hashes).read_text(errors="replace").splitlines()
-                         if ln.strip() and not ln.startswith("#"))
-            updated = time.strftime("%Y-%m-%d %H:%M", time.localtime(Path(hashes).stat().st_mtime))
-        if rules and Path(rules).is_dir():
-            n_rules = len(list(Path(rules).glob("*.yar")))
-    except OSError:
-        pass
-    engine = "YARA on" if getattr(scanner, "yara", None) else "YARA off"
-    return f"{n_hash} hashes, {n_rules} rule files", f"{engine}. Hash file updated: {updated}"
+        return time.strftime("%Y-%m-%d %H:%M", time.localtime(timestamp)) if timestamp else "unknown"
+    except (TypeError, ValueError, OverflowError, OSError):
+        return "unknown"
+
+
+def signature_info() -> tuple[str, str]:
+    """Count installed signatures and distinguish the latest attempt from success."""
+    from waregone import scanner
+    try:
+        from waregone.detect.updates import update_status
+    except ImportError:
+        update_status = None
+
+    user = scanner.user_signature_dir()
+    files = []
+    for path in (scanner.DEFAULT_HASHES, user / "hashes.txt"):
+        try:
+            stat = path.stat()
+        except FileNotFoundError:
+            continue
+        except OSError as exc:
+            return "Unavailable", str(exc)
+        files.append((path, stat.st_mtime_ns, stat.st_size))
+    rules = sum(1 for folder in (scanner.DEFAULT_RULES, user / "rules")
+                for path in folder.glob("*.yar") if path.is_file())
+    status = update_status(user) if update_status else {}
+    good = status.get("success")
+    detail = [f"YARA {'on' if scanner.yara else 'off'}. Last success: {_local_time(good)}."]
+    if isinstance(good, (float, int)) and time.time() - good > 7 * 86400:
+        detail.append("Update overdue (over 7 days).")
+    if status.get("errors"):
+        errors = status["errors"]
+        detail.append(f"Last attempt: {_local_time(status.get('attempt'))}. "
+                      f"{len(errors)} error(s): {str(errors[0])[:150]}")
+    return f"{_hash_count(tuple(files))} hashes, {rules} rule files", " ".join(detail)
 
 
 class DashboardPage(Page):
@@ -109,8 +139,16 @@ class DashboardPage(Page):
         self.d_agent.setText(agent[1])
         last = self.settings.get("last_scan")
         if last:
-            self.v_scan.setText(last.get("result", "-"))
+            incomplete = not last.get("complete", True) or last.get("errors") or last.get("partial")
+            result = last.get("result", "-")
+            if incomplete and result != "Cancelled":
+                result = "Scan incomplete"
+            self.v_scan.setText(result)
             self.d_scan.setText(f"{last.get('time', '')} - {last.get('scanned', 0)} files")
+            if incomplete:
+                self.d_scan.setText(self.d_scan.text() +
+                                    f" · {last.get('threats', 0)} threats · {last.get('errors', 0)} errors"
+                                    f" · {last.get('partial', 0)} partial · {last.get('rule_errors', 0)} rule errors")
         else:
             self.v_scan.setText("Never")
             self.d_scan.setText("Run a quick scan to check this computer.")

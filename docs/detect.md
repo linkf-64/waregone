@@ -185,8 +185,10 @@ Rules:
 
 ## 10. Speed and output
 
-- Waregone reads a file one time to get the hash and the first 4 MB.
-  PE, ELF and ZIP files larger than 4 MB are read again from disk by the parser.
+- Waregone hashes the entire file. By default, YARA and text checks use up to 64 MB.
+  The text check uses blocks that overlap. For PE files it uses only the first 4 MB.
+  Process monitor checks use the first 4 MB for PE and ELF files.
+  `details.partial` lists incomplete checks and their causes.
 - `--max-size-mb N` (default 64): larger files get no deep analysis.
 - `--jobs N`: scan with N threads. Output order stays the same.
 - `--exclude PATH`: skip a file or folder. Repeat the flag for more paths.

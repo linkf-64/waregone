@@ -93,12 +93,13 @@ def shutdown_workers(timeout_ms: int = 5000) -> None:
 
 
 def scan_task(paths: list[Path], threshold: int, exclude: tuple[Path, ...] = (),
-              engine: str = "auto") -> Callable[[TaskContext], dict]:
+              engine: str = "auto", *, retry: bool = False,
+              partial_limit: int = 100) -> Callable[[TaskContext], dict]:
     """Build a task function that scans files and folders.
 
     ``engine``: "auto" uses the Rust scanner ``wg`` when it is available (Python still does
     the deep analysis and ClamAV/VirusTotal), "python" uses only Python.
-    Non-clean findings are sent with ``ctx.item``. The result is a summary dict.
+    Non-clean findings and a sample of partial clean results are sent with ``ctx.item``. The result is a summary dict.
     """
 
     def run(ctx: TaskContext) -> dict:
@@ -106,18 +107,29 @@ def scan_task(paths: list[Path], threshold: int, exclude: tuple[Path, ...] = (),
 
         sc = Scanner(threshold=threshold)
         summary: dict[str, Any] = {"scanned": 0, "clean": 0, "threats": 0, "errors": [],
-                                   "cancelled": False, "engine": "python"}
+                                   "cancelled": False, "engine": "python", "partial": 0,
+                                   "rule_errors": sc.rule_errors, "retry_paths": [],
+                                   "file_errors": 0, "partial_rows": 0}
+        pending = {str(path) for path in paths} if retry else set()
         last = 0.0
 
         def handle(f) -> None:
             nonlocal last
+            pending.discard(f.path)
             summary["scanned"] += 1
+            if f.partial:
+                summary["partial"] += 1
             if f.verdict == "clean":
                 summary["clean"] += 1
+                if f.partial and summary["partial_rows"] < partial_limit:
+                    summary["partial_rows"] += 1
+                    ctx.item(f)
             else:
                 if f.verdict in ("malicious", "suspicious"):
                     summary["threats"] += 1
                 elif f.verdict == "error":  # for example a file that cannot be read
+                    summary["file_errors"] += 1
+                    summary["retry_paths"].append(f.path)
                     summary["errors"].append(f"{f.path}: {'; '.join(f.reasons)}")
                 ctx.item(f)
             now = time.monotonic()
@@ -138,6 +150,8 @@ def scan_task(paths: list[Path], threshold: int, exclude: tuple[Path, ...] = (),
                                 on_phase=lambda m: ctx.progress(summary["scanned"], m)):
                 handle(f)
             summary["errors"].extend(hybrid.errors)
+            summary["retry_paths"].extend(hybrid.error_paths)
+            summary["rule_errors"] = list(dict.fromkeys(sc.rule_errors + hybrid.rule_errors))
             summary["deep"] = hybrid.deep
         else:
             for root in paths:
@@ -153,8 +167,14 @@ def scan_task(paths: list[Path], threshold: int, exclude: tuple[Path, ...] = (),
                             if ctx.cancelled:
                                 break
                 except OSError as exc:  # FileNotFoundError is an OSError
+                    summary["retry_paths"].append(str(root))
                     summary["errors"].append(f"{root}: {exc}")
+        # On interruption, retain unresolved retry targets even if the engine emitted no row.
+        if retry and (ctx.cancelled or len(summary["errors"]) > len(summary["retry_paths"])):
+            summary["pending"] = pending.difference(summary["retry_paths"])
         summary["cancelled"] = ctx.cancelled
+        summary["complete"] = not (ctx.cancelled or summary["partial"] or summary["errors"]
+                                   or summary["rule_errors"])
         ctx.progress(summary["scanned"], "")
         return summary
 

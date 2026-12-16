@@ -14,6 +14,7 @@ from __future__ import annotations
 import re
 from dataclasses import dataclass
 from pathlib import Path
+from typing import Callable
 
 from .util import iter_files
 
@@ -199,13 +200,16 @@ def original_name(enc: Path, appended_ext: str | None) -> str:
     return enc.name
 
 
-def decrypt_folder(key: bytes, enc_dir: Path, out_dir: Path, appended_ext: str | None = None) -> list[dict]:
+def decrypt_folder(key: bytes, enc_dir: Path, out_dir: Path, appended_ext: str | None = None, *,
+                  cancelled: Callable[[], bool] = lambda: False) -> list[dict]:
     """Decrypt every file under enc_dir with the key; verify by file magic where possible."""
     out_dir = Path(out_dir)
     out_dir.mkdir(parents=True, exist_ok=True)
     results = []
     enc_dir = Path(enc_dir)
     for p in iter_files(enc_dir):
+        if cancelled():
+            break
         if appended_ext and not p.name.lower().endswith(appended_ext.lower()):
             continue
         name = original_name(p, appended_ext)
