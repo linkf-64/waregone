@@ -114,6 +114,7 @@ def scan_zip(src: Path | bytes, display: str, limits: ArchiveLimits, depth: int,
                         continue
                 members.append(member_scanner(inner, data, depth + 1))
             if encrypted:
+                details["encrypted"] = encrypted
                 hits.append((10, f"{encrypted} encrypted member(s) cannot be inspected"))
             if traversal:
                 hits.append((15, f"{traversal} member(s) with path traversal names"))

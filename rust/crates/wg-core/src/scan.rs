@@ -134,6 +134,29 @@ impl Finding {
     fn detail(&mut self, key: &str, value: impl Into<Value>) {
         self.details.insert(key.to_string(), value.into());
     }
+
+    /// Record a check that did not run, in `details.partial` (a list of texts).
+    fn not_checked(&mut self, why: String) {
+        let list = self
+            .details
+            .entry("partial".into())
+            .or_insert_with(|| Value::Array(Vec::new()));
+        if let Value::Array(a) = list {
+            let v = Value::String(why);
+            if !a.contains(&v) {
+                a.push(v);
+            }
+        }
+    }
+
+    /// The checks that did not run (empty: the file was checked in full).
+    pub fn partial(&self) -> Vec<&str> {
+        self.details
+            .get("partial")
+            .and_then(Value::as_array)
+            .map(|a| a.iter().filter_map(Value::as_str).collect())
+            .unwrap_or_default()
+    }
 }
 
 /// One matching YARA rule.
@@ -276,6 +299,7 @@ impl Scanner {
                 Ok(n) => n,
                 Err(e) => {
                     f.detail("clamav_error", e);
+                    f.not_checked("ClamAV failed".into());
                     Vec::new()
                 }
             };
@@ -399,7 +423,7 @@ impl Worker<'_> {
             f.reasons.push("Allowlisted by path".into());
             return f;
         }
-        let (sha, head, size) = match hash_and_head(path, HEAD_SIZE) {
+        let (sha, body, size) = match hash_and_head(path, MAX_DEEP as usize) {
             Ok(x) => x,
             Err(e) => return Finding::error(path, e.to_string()),
         };
@@ -417,13 +441,19 @@ impl Worker<'_> {
             .unwrap_or_default();
         let full = f.path.clone();
         self.fallback = false;
-        let data = (head.len() as u64 == size).then_some(head.as_slice());
+        let data = (body.len() as u64 == size).then_some(body.as_slice());
+        if data.is_none() {
+            f.not_checked(format!(
+                "rules and patterns read only the first {} MB",
+                body.len() >> 20
+            ));
+        }
         let mut budget = ZIP_MAX_TOTAL;
         let src = Source {
             data,
             path: Some(path),
         };
-        if let Err(e) = self.analyze(&mut f, &name, &full, &head, size, src, 0, &mut budget) {
+        if let Err(e) = self.analyze(&mut f, &name, &full, &body, size, src, 0, &mut budget) {
             return Finding::error(path, e.to_string());
         }
         if self.fallback {
@@ -457,7 +487,6 @@ impl Worker<'_> {
             return m;
         }
         let name = m.path.rsplit('!').next().unwrap_or("").to_string();
-        let head = &data[..data.len().min(HEAD_SIZE)];
         let src = Source {
             data: Some(data),
             path: None,
@@ -467,7 +496,7 @@ impl Worker<'_> {
             &mut m,
             &name,
             &name,
-            head,
+            data,
             data.len() as u64,
             src,
             depth,
@@ -483,13 +512,15 @@ impl Worker<'_> {
         f: &mut Finding,
         name: &str,
         full_path: &str,
-        head: &[u8],
+        body: &[u8],
         size: u64,
         src: Source<'_>,
         depth: u32,
         budget: &mut i128,
     ) -> io::Result<()> {
         let sc = self.sc;
+        // `body` is the content up to the size limit, for YARA rules and text patterns.
+        let head = &body[..body.len().min(HEAD_SIZE)];
         let kind = classify(name, head);
         f.detail("kind", kind.as_str());
         let mut weak: i64 = 0;
@@ -507,7 +538,7 @@ impl Worker<'_> {
             f.add(points, format!("LOLDrivers: {label}"));
         }
 
-        match self.yara_hits(name, full_path, kind, head) {
+        match self.yara_hits(name, full_path, kind, body) {
             Some(Ok(hits)) => {
                 let base_w = h::yara_weight(kind);
                 for hit in hits {
@@ -543,7 +574,10 @@ impl Worker<'_> {
                     }
                 }
             }
-            Some(Err(e)) => f.reasons.push(format!("YARA scan failed: {e}")),
+            Some(Err(e)) => {
+                f.reasons.push(format!("YARA scan failed: {e}"));
+                f.not_checked("YARA scan failed".into());
+            }
             None => {
                 // No YARA rules: the built-in EICAR test signature.
                 if head.starts_with(&eicar()) && head.len() <= 128 {
@@ -560,12 +594,15 @@ impl Worker<'_> {
             (&h::SCRIPT_PATTERNS, h::pattern_weight(kind)),
             (&h::SHELL_PATTERNS, h::shell_weight(kind)),
         ];
+        // In a large program, short patterns such as "IEX" match random bytes, so
+        // programs use only the first 4 MB.
+        let text = if kind == Kind::Pe { head } else { body };
         for (table, w) in tables {
             if w == 0.0 {
                 continue;
             }
             for p in table {
-                if !p.rx.is_match(head) {
+                if !p.rx.is_match(text) {
                     continue;
                 }
                 let pts = py_round(p.points as f64 * w);
@@ -588,6 +625,10 @@ impl Worker<'_> {
                 "deep_analysis",
                 format!("skipped: file larger than {} MB", MAX_DEEP >> 20),
             );
+            f.not_checked(format!(
+                "no deep analysis: file larger than {} MB",
+                MAX_DEEP >> 20
+            ));
         } else if deep_kind {
             let whole;
             let data: &[u8] = match (src.data, src.path) {
@@ -660,7 +701,8 @@ impl Worker<'_> {
                 f.add(pts, why);
             }
         }
-        for (pts, why) in crate::antimonitor::static_hits(head, kind) {
+        let monitor_data = if kind == Kind::Script { body } else { head };
+        for (pts, why) in crate::antimonitor::static_hits(monitor_data, kind) {
             f.add(pts, why);
         }
 
@@ -741,8 +783,11 @@ impl Worker<'_> {
                 }
                 if skipped_large > 0 {
                     f.detail("skipped_large", skipped_large);
+                    f.not_checked(format!("{skipped_large} archive member(s) too large"));
                 }
                 if encrypted > 0 {
+                    f.detail("encrypted", encrypted);
+                    f.not_checked(format!("{encrypted} encrypted archive member(s)"));
                     hits.push((
                         10,
                         format!("{encrypted} encrypted member(s) cannot be inspected"),
@@ -762,6 +807,11 @@ impl Worker<'_> {
         if f.details.get("vba_macros") == Some(&Value::Bool(true)) {
             // Python adds the oletools macro analysis of the document.
             self.fallback = true;
+        }
+        for m in &members {
+            for why in m.partial() {
+                f.not_checked(format!("archive member: {why}"));
+            }
         }
         let flagged: Vec<&Finding> = members.iter().filter(|m| m.score > 0).collect();
         let Some(&top) = flagged
@@ -1065,6 +1115,33 @@ mod tests {
         );
         #[cfg(feature = "yara")]
         assert_eq!(sc.rule_count(), 3);
+    }
+
+    #[test]
+    fn patterns_after_the_first_4_mb_count() {
+        let dir = tempfile::tempdir().unwrap();
+        let sc = full();
+        let tail: &[u8] = b"\nvssadmin delete shadows /all /quiet\n";
+        let (near, far) = (dir.path().join("near.ps1"), dir.path().join("far.ps1"));
+        fs::write(&near, tail).unwrap();
+        fs::write(&far, [vec![b'#'; 5 << 20], tail.to_vec()].concat()).unwrap();
+        let (n, f) = (sc.scan_file(&near), sc.scan_file(&far));
+        assert_eq!(n.verdict, Verdict::Malicious);
+        assert_eq!((f.score, f.verdict), (n.score, n.verdict));
+        assert!(f.partial().is_empty());
+    }
+
+    #[test]
+    fn larger_than_the_limit_is_partly_checked() {
+        let dir = tempfile::tempdir().unwrap();
+        let p = dir.path().join("big.bin");
+        fs::File::create(&p).unwrap().set_len(MAX_DEEP + 1).unwrap();
+        let f = full().scan_file(&p);
+        assert_eq!(f.verdict, Verdict::Clean);
+        assert_eq!(
+            f.partial(),
+            ["rules and patterns read only the first 64 MB"]
+        );
     }
 
     #[test]

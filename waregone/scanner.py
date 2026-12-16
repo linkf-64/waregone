@@ -59,7 +59,9 @@ YARA_WEIGHT = {"text": 0.5, "source": 0.2, "skip": 0.2}   # other kinds: 1.0
 CAP_KINDS = {"source": "half", "skip": "half", "text": "half"}
 
 HEAD_SIZE = 4 << 20
-DEFAULT_MAX_DEEP = 64 << 20
+DEFAULT_MAX_DEEP = 64 << 20   # also the limit for YARA rules and text patterns
+# Text patterns run on blocks of HEAD_SIZE. The overlap finds a match on a block border.
+BLOCK_OVERLAP = 4 << 10
 YARA_EXTERNALS = {"filename": "", "filepath": "", "extension": "", "filetype": "", "owner": ""}
 
 
@@ -77,8 +79,25 @@ class Finding:
         self.score += points
         self.reasons.append(reason)
 
+    def not_checked(self, why: str) -> None:
+        """Record a check that did not run. ``details["partial"]`` lists them."""
+        notes = self.details.setdefault("partial", [])
+        if why not in notes:
+            notes.append(why)
+
+    @property
+    def partial(self) -> list[str]:
+        """The checks that did not run (empty: the file was checked in full)."""
+        return list(self.details.get("partial", []))
+
     def to_dict(self):
         return asdict(self)
+
+
+def _search_blocks(rx: re.Pattern, data: bytes) -> bool:
+    """True if ``rx`` matches in ``data``. Blocks keep slow patterns fast on large files."""
+    return any(rx.search(data, pos, pos + HEAD_SIZE + BLOCK_OVERLAP)
+               for pos in range(0, len(data) or 1, HEAD_SIZE))
 
 
 def _read_hashes(path: Path, into: dict[str, str]) -> None:
@@ -99,7 +118,8 @@ class Scanner:
 
     user_signatures: True (default) also loads $WAREGONE_HOME/signatures; False skips it.
     allowlist: an Allowlist, or None to load $WAREGONE_HOME/allowlist.txt.
-    max_deep_size: bytes. Larger files get hash, YARA (first 4 MB) and simple checks only.
+    max_deep_size: bytes. Larger files get no deep analysis, and YARA rules and text
+        patterns read only this many bytes (at least 4 MB). `details["partial"]` says so.
     archive_limits: ArchiveLimits for ZIP/OOXML scanning.
     clamav: None = use a ClamAV daemon if one exists; True = also allow `clamscan`;
         False = off; or a ClamAV instance.
@@ -190,7 +210,8 @@ class Scanner:
             f.details["allowlisted"] = "path"
             f.reasons.append("Allowlisted by path")
             return f
-        sha, head, size = hash_and_head(path, HEAD_SIZE)
+        sha, body, size = hash_and_head(path, max(HEAD_SIZE, self.max_deep_size))
+        head = body[:HEAD_SIZE]
         f = Finding(path=str(path), sha256=sha)
         if self.allowlist.hash_allowed(sha):
             f.details["allowlisted"] = "sha256"
@@ -198,7 +219,9 @@ class Scanner:
             return f
         data = head if size == len(head) else None
         f.details["size"] = size
-        self._analyze(f, path.name, head, size, path, data, depth=0, budget=None)
+        if size > len(body):
+            f.not_checked(f"rules and patterns read only the first {len(body) >> 20} MB")
+        self._analyze(f, path.name, head, size, path, data, depth=0, budget=None, body=body)
         self._external_engines(f, path)
         self._verdict(f)
         if f.details.get("imphash") and f.score > 0:
@@ -244,9 +267,12 @@ class Scanner:
             f.verdict = "clean"
 
     def _analyze(self, f: Finding, name: str, head: bytes, size: int, path: Path | None,
-                 data: bytes | None, depth: int, budget: list[int] | None) -> None:
+                 data: bytes | None, depth: int, budget: list[int] | None, body: bytes) -> None:
         """Run all checks on one file (or archive member). Reads nothing a second time
-        for files up to 4 MB; larger PE/ELF/ZIP files are parsed from disk."""
+        for files up to 4 MB; larger PE/ELF/ZIP files are parsed from disk.
+
+        `head` is the first 4 MB. `body` is the content up to the size limit, for YARA
+        rules and text patterns."""
         kind = classify(name, head)
         f.details["kind"] = kind
         weak = 0
@@ -264,9 +290,10 @@ class Scanner:
             try:
                 ext = {"filename": name, "filepath": str(path or name), "extension": Path(name).suffix.lower(),
                        "filetype": kind, "owner": ""}
-                matches = self.rules.match(data=head, timeout=60, externals=ext)
+                matches = self.rules.match(data=body, timeout=60, externals=ext)
             except Exception as e:  # yara.Error, yara.TimeoutError
                 f.reasons.append(f"YARA scan failed: {e}")
+                f.not_checked("YARA scan failed")
                 matches = []
             for m in matches:
                 default = 40 if m.namespace.startswith("u_") else 60
@@ -292,13 +319,15 @@ class Scanner:
         if DOUBLE_EXT.search(name.rsplit("!", 1)[-1]):
             f.add(40, "Deceptive double extension")
 
-        # Script and shell patterns only where they make sense
+        # Script and shell patterns only where they make sense. In a large program, short
+        # patterns such as "IEX" match random bytes, so programs use only the first 4 MB.
+        text = head if kind == "pe" else body
         for table, wmap in ((SCRIPT_PATTERNS, PATTERN_WEIGHT), (elfscan.SHELL_PATTERNS, SHELL_WEIGHT)):
             w = wmap.get(kind, 0.0)
             if not w:
                 continue
             for rx, pts, why in table:
-                if rx.search(head):
+                if _search_blocks(rx, text):
                     p = int(round(pts * w))
                     if p <= 0:
                         continue
@@ -312,6 +341,7 @@ class Scanner:
         deep_ok = size <= self.max_deep_size
         if kind in ("pe", "elf", "zip", "ole") and not deep_ok:
             f.details["deep_analysis"] = f"skipped: file larger than {self.max_deep_size >> 20} MB"
+            f.not_checked(f"no deep analysis: file larger than {self.max_deep_size >> 20} MB")
         if deep_ok:
             if kind == "pe":
                 hits, det = pescan.analyze_pe(path if data is None else None, data, head, size)
@@ -334,7 +364,7 @@ class Scanner:
         # Masquerading (poses as another program) and anti-monitoring (hides from Task Manager)
         for pts, why in masquerade.file_hits(name, str(path or name), kind, f.details):
             f.add(pts, why)
-        for pts, why in antimonitor.static_hits(head, kind):
+        for pts, why in antimonitor.static_hits(body if kind == "script" else head, kind):
             f.add(pts, why)
 
         cap = CAP_KINDS.get(kind)
@@ -374,6 +404,13 @@ class Scanner:
             src, f.path, self.limits, depth,
             lambda disp, blob, dep: self._scan_member(disp, blob, dep, budget), budget)
         self._merge(f, hits, det)
+        if det.get("skipped_large"):
+            f.not_checked(f"{det['skipped_large']} archive member(s) too large")
+        if det.get("encrypted"):
+            f.not_checked(f"{det['encrypted']} encrypted archive member(s)")
+        for m in members:
+            for why in m.partial:
+                f.not_checked(f"archive member: {why}")
         flagged = [m for m in members if m.score > 0]
         if f.details.get("vba_macros") and archives.get_olevba() is not None:
             blob = data if data is not None else self._read_all(path)
@@ -395,7 +432,7 @@ class Scanner:
             m.details["allowlisted"] = "sha256"
             return m
         self._analyze(m, display.rsplit("!", 1)[-1], data[:HEAD_SIZE], len(data), None, data,
-                      depth, budget)
+                      depth, budget, body=data)
         self._verdict(m)
         return m
 
@@ -405,6 +442,7 @@ class Scanner:
                 names = self.clam.scan(path)
             except RuntimeError as e:
                 f.details["clamav_error"] = str(e)
+                f.not_checked("ClamAV failed")
                 names = []
             if names:
                 f.engine_hits["clamav"] = names

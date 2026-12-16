@@ -33,7 +33,7 @@ def read_head(path: Path, size: int = 4 * CHUNK) -> bytes:
 def hash_and_head(path: Path, head_size: int = 4 * CHUNK) -> tuple[str, bytes, int]:
     """Read a file once. Return (sha256 hex, first head_size bytes, total size)."""
     h = hashlib.sha256()
-    head = b""
+    head = bytearray()
     total = 0
     with open(path, "rb") as f:
         for block in iter(lambda: f.read(CHUNK), b""):
@@ -41,7 +41,7 @@ def hash_and_head(path: Path, head_size: int = 4 * CHUNK) -> tuple[str, bytes, i
                 head += block[: head_size - len(head)]
             h.update(block)
             total += len(block)
-    return h.hexdigest(), head, total
+    return h.hexdigest(), bytes(head), total
 
 
 def iter_files(root: Path, exclude: tuple[Path, ...] = ()):
