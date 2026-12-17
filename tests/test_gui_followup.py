@@ -183,3 +183,25 @@ def test_export_write_failure_keeps_previous_report(tmp_path, monkeypatch):
     assert target.read_text() == "previous"
     assert errors == ["disk full"]
     w.close()
+
+
+@pytest.mark.parametrize("verdict,label,symbol", [
+    ("clean", "No malware detected", "✓"),
+    ("suspicious", "Potential threat", "−"),
+    ("malicious", "Malware detected", "⚠︎"),
+])
+def test_dashboard_verdict_survives_restart(tmp_path, monkeypatch, verdict, label, symbol):
+    w = make_window(tmp_path)
+    assert w.dashboard.scan_verdict.text() == "No conclusive scan result"
+    w.settings.set("scan_engine", "python")
+    monkeypatch.setattr(Scanner, "scan", lambda *args, **kwargs: iter([
+        Finding("example.txt", "", verdict=verdict)
+    ]))
+    assert w.scan.start_scan([tmp_path])
+    wait_for(lambda: not w.scan.busy)
+    assert w.dashboard.scan_verdict.text() == label
+    w.close()
+    reopened = make_window(tmp_path)
+    assert reopened.dashboard.scan_icon.text() == symbol
+    assert reopened.dashboard.scan_verdict.text() == label
+    reopened.close()

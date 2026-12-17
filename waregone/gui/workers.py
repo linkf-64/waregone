@@ -107,7 +107,7 @@ def scan_task(paths: list[Path], threshold: int, exclude: tuple[Path, ...] = (),
         from waregone.scanner import Scanner
 
         sc = Scanner(threshold=threshold)
-        summary: dict[str, Any] = {"scanned": 0, "clean": 0, "threats": 0, "errors": [],
+        summary: dict[str, Any] = {"scanned": 0, "clean": 0, "threats": 0, "malicious": 0, "suspicious": 0, "errors": [],
                                    "cancelled": False, "engine": "python", "partial": 0,
                                    "rule_errors": sc.rule_errors, "retry_paths": [],
                                    "file_errors": 0, "partial_rows": 0}
@@ -130,6 +130,7 @@ def scan_task(paths: list[Path], threshold: int, exclude: tuple[Path, ...] = (),
             else:
                 if f.verdict in ("malicious", "suspicious"):
                     summary["threats"] += 1
+                    summary[f.verdict] += 1
                 elif f.verdict == "error":  # for example a file that cannot be read
                     summary["file_errors"] += 1
                     summary["retry_paths"].append(f.path)

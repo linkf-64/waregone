@@ -6,8 +6,8 @@ import time
 from functools import lru_cache
 from pathlib import Path
 
-from PySide6.QtCore import Signal
-from PySide6.QtWidgets import QGridLayout, QHBoxLayout, QPushButton, QVBoxLayout
+from PySide6.QtCore import Qt, Signal
+from PySide6.QtWidgets import QGridLayout, QHBoxLayout, QLabel, QPushButton, QVBoxLayout
 
 from .history import ScanHistory
 from .. import dialogs
@@ -104,6 +104,14 @@ class DashboardPage(Page):
         grid = QGridLayout()
         self.c_prot, self.v_prot, self.d_prot = card("Real-time protection")
         self.c_scan, self.v_scan, self.d_scan = card("Last scan")
+        badge = QHBoxLayout()
+        self.scan_icon = QLabel()
+        self.scan_icon.setFixedSize(30, 30)
+        self.scan_icon.setAlignment(Qt.AlignmentFlag.AlignCenter)
+        self.scan_verdict = QLabel()
+        badge.addWidget(self.scan_icon)
+        badge.addWidget(self.scan_verdict, 1)
+        self.c_scan.layout().insertLayout(1, badge)
         self.c_quar, self.v_quar, self.d_quar = card("Quarantine")
         self.c_sig, self.v_sig, self.d_sig = card("Signatures")
         self.c_agent, self.v_agent, self.d_agent = card("Background agent")
@@ -179,6 +187,26 @@ class DashboardPage(Page):
 
     def refresh_scan(self) -> None:
         last = self.settings.get("last_scan")
+        scan = last or {}
+        if scan.get("malicious"):
+            symbol, color, label = "⚠︎", "#b91c1c", "Malware detected"
+        elif scan.get("suspicious"):
+            symbol, color, label = "−", "#facc15", "Potential threat"
+        elif scan.get("threats"):
+            symbol, color, label = "−", "#facc15", "Threat found. Severity unavailable."
+        elif (scan.get("complete", True) and scan.get("scanned", 0) > 0
+              and scan.get("result") == "No threats found"
+              and not any(scan.get(key) for key in ("errors", "partial", "rule_errors"))):
+            symbol, color, label = "✓", "#15803d", "No malware detected"
+        else:
+            symbol, color, label = "?", "#475569", "No conclusive scan result"
+        ink = "#302300" if color == "#facc15" else "white"
+        self.scan_icon.setText(symbol)
+        self.scan_icon.setStyleSheet(
+            f"background-color: {color}; color: {ink}; border-radius: 15px;"
+            "font-size: 18px; font-weight: bold;"
+        )
+        self.scan_verdict.setText(label)
         if last:
             incomplete = not last.get("complete", True) or last.get("errors") or last.get("partial")
             result = last.get("result", "-")

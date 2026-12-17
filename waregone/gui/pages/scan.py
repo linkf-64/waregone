@@ -344,7 +344,7 @@ class ScanPage(Page):
                 self.table.removeRow(row)
                 del self.findings[row]
         summary["scanned"] += previous["scanned"] - previous["file_errors"]
-        for key in ("clean", "threats", "partial"):
+        for key in ("clean", "threats", "partial", "malicious", "suspicious"):
             summary[key] += previous[key]
         summary["partial_rows"] += previous["partial_rows"]
         summary["rule_errors"] = list(dict.fromkeys(previous["rule_errors"] + summary["rule_errors"]))
@@ -379,7 +379,9 @@ class ScanPage(Page):
                                         "started_at": self._report["started_at"], "engine": summary["engine"],
                                         "result": result, "scanned": summary["scanned"],
                                         "errors": errs, "partial": partial, "rule_errors": rules,
-                                        "complete": summary["complete"], "threats": summary["threats"]})
+                                        "complete": summary["complete"], "threats": summary["threats"],
+                                        "malicious": summary["malicious"],
+                                        "suspicious": summary["suspicious"]})
         self.scan_finished.emit(summary)
 
     def _on_error(self, msg: str) -> None:
