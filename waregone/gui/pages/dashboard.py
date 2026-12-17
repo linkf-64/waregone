@@ -1,4 +1,4 @@
-"""Dashboard page: status cards and the main scan buttons."""
+"""Scan controls and current protection status."""
 from __future__ import annotations
 
 import tempfile
@@ -10,7 +10,7 @@ from PySide6.QtWidgets import QGridLayout, QHBoxLayout, QPushButton, QVBoxLayout
 
 from .. import dialogs
 from ..settings import Settings
-from ..widgets import Page, card, heading, muted
+from ..widgets import Page, heading, muted, status_group
 
 
 def quick_scan_targets() -> list[Path]:
@@ -53,30 +53,38 @@ class DashboardPage(Page):
     def __init__(self, settings: Settings) -> None:
         super().__init__()
         self.settings = settings
+        self.setObjectName("dashboard")
         lay = QVBoxLayout(self)
+        lay.setContentsMargins(24, 20, 24, 20)
+        lay.setSpacing(16)
         lay.addWidget(heading("Dashboard"))
-        grid = QGridLayout()
-        self.c_prot, self.v_prot, self.d_prot = card("Real-time protection")
-        self.c_scan, self.v_scan, self.d_scan = card("Last scan")
-        self.c_quar, self.v_quar, self.d_quar = card("Quarantine")
-        self.c_sig, self.v_sig, self.d_sig = card("Signatures")
-        self.c_agent, self.v_agent, self.d_agent = card("Background agent")
-        grid.addWidget(self.c_prot, 0, 0)
-        grid.addWidget(self.c_scan, 0, 1)
-        grid.addWidget(self.c_quar, 1, 0)
-        grid.addWidget(self.c_sig, 1, 1)
-        grid.addWidget(self.c_agent, 2, 0)
-        lay.addLayout(grid)
         row = QHBoxLayout()
         self.quick_btn = QPushButton("Quick scan")
-        self.quick_btn.setObjectName("big")
-        self.folder_btn = QPushButton("Scan a folder")
-        self.folder_btn.setObjectName("big")
+        self.quick_btn.setObjectName("primaryScan")
+        self.folder_btn = QPushButton("Scan a folder...")
+        self.folder_btn.setObjectName("folderScan")
         row.addWidget(self.quick_btn)
         row.addWidget(self.folder_btn)
         row.addStretch(1)
         lay.addLayout(row)
         lay.addWidget(muted("Quick scan checks Downloads, Desktop, Documents and the temp folder."))
+
+        grid = QGridLayout()
+        grid.setHorizontalSpacing(24)
+        grid.setVerticalSpacing(16)
+        grid.setColumnStretch(0, 1)
+        grid.setColumnStretch(1, 1)
+        self.c_prot, self.v_prot, self.d_prot = status_group("Real-time protection")
+        self.c_scan, self.v_scan, self.d_scan = status_group("Last scan")
+        self.c_quar, self.v_quar, self.d_quar = status_group("Quarantine")
+        self.c_sig, self.v_sig, self.d_sig = status_group("Signatures")
+        self.c_agent, self.v_agent, self.d_agent = status_group("Background agent")
+        grid.addWidget(self.c_prot, 0, 0)
+        grid.addWidget(self.c_agent, 0, 1)
+        grid.addWidget(self.c_scan, 1, 0)
+        grid.addWidget(self.c_quar, 1, 1)
+        grid.addWidget(self.c_sig, 2, 0, 1, 2)
+        lay.addLayout(grid)
         lay.addStretch(1)
         self.quick_btn.clicked.connect(self.quick_scan)
         self.folder_btn.clicked.connect(self.scan_folder)
@@ -85,7 +93,7 @@ class DashboardPage(Page):
         """Request a scan of the standard user folders."""
         targets = quick_scan_targets()
         if not targets:
-            dialogs.info(self, "Quick scan", "No standard folders were found.")
+            dialogs.info(self, "Quick scan", "Waregone could not find a folder for the quick scan.")
             return
         self.scan_requested.emit(targets)
 
@@ -102,7 +110,7 @@ class DashboardPage(Page):
 
     def refresh(self, protection: str = "Off", protection_detail: str = "",  # type: ignore[override]
                 agent: tuple[str, str] = ("Not running", "")) -> None:
-        """Reload all cards."""
+        """Reload the dashboard status."""
         self.v_prot.setText(protection)
         self.d_prot.setText(protection_detail)
         self.v_agent.setText(agent[0])
@@ -113,12 +121,12 @@ class DashboardPage(Page):
             self.d_scan.setText(f"{last.get('time', '')}, {last.get('scanned', 0)} files")
         else:
             self.v_scan.setText("Never")
-            self.d_scan.setText("Run a quick scan to check this computer.")
+            self.d_scan.clear()
         try:
             from waregone.quarantine import Quarantine
 
             n = sum(1 for _ in Quarantine(self.settings.vault).list())
-            self.v_quar.setText(f"{n} item(s)")
+            self.v_quar.setText(f"{n} item" if n == 1 else f"{n} items")
             self.d_quar.setText(str(self.settings.vault))
         except OSError as exc:
             self.v_quar.setText("Unavailable")

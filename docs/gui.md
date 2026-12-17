@@ -34,9 +34,10 @@ If `WAREGONE_HOME` is not set, Waregone uses `~/.waregone`.
 
 ### Dashboard
 
-The dashboard shows four cards.
+The dashboard shows the status of five items.
 
 * Real-time protection: on, off, or not available.
+* Background agent: running or not running.
 * Last scan: time, result and number of files.
 * Quarantine: number of items.
 * Signatures: number of hashes and rule files.
@@ -44,7 +45,7 @@ The dashboard shows four cards.
 Two buttons start a scan.
 
 * **Quick scan** checks Downloads, Desktop, Documents and the temp folder. Folders that do not exist are skipped.
-* **Scan a folder** asks you for one folder.
+* **Scan a folder...** asks you for one folder.
 
 ### Scan
 
@@ -59,10 +60,10 @@ Use the **Show** list to filter by verdict.
 
 Select a row and use one of these buttons.
 
-* **Quarantine selected**: moves the file into the vault. The application asks first.
-* **Open containing folder**: opens the folder in your file manager.
-* **Copy SHA-256**: copies the hash to the clipboard.
-* **Export JSON report...**: saves all findings to a JSON file.
+* **Quarantine selected** moves the file into the vault. The application asks first.
+* **Open containing folder** opens the folder in your file manager.
+* **Copy SHA-256** copies the hash to the clipboard.
+* **Export JSON report...** saves all findings to a JSON file.
 
 ### Quarantine
 
@@ -160,7 +161,7 @@ On Linux, the application sets the file mode to 600.
 
 ### About
 
-The page shows the version and the honest limits of Waregone.
+The page shows the version and the limits of Waregone.
 
 ## Background work
 

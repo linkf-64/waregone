@@ -20,12 +20,16 @@ QListWidget#nav::item:hover {{ background: #1c2d40; }}
 QListWidget#nav::item:selected {{ background: {ACCENT}; color: white; }}
 QLabel#h1 {{ font-size: 20pt; font-weight: 600; }}
 QLabel#muted {{ color: palette(mid); }}
-QLabel#cardValue {{ font-size: 15pt; font-weight: 600; }}
-QFrame#card {{ border: 1px solid palette(mid); border-radius: 8px; }}
-QPushButton#big {{ padding: 18px 28px; font-size: 13pt; border-radius: 8px;
-                   background: {ACCENT}; color: white; border: 0; }}
-QPushButton#big:hover {{ background: #26a3a3; }}
-QPushButton#big:disabled {{ background: #7a9a9a; }}
+QWidget#dashboard QLabel#muted {{ color: palette(text); }}
+QLabel#statusValue {{ font-size: 14pt; font-weight: 600; }}
+QPushButton#primaryScan, QPushButton#folderScan {{
+    padding: 9px 18px; border-radius: 4px; border: 1px solid palette(mid);
+}}
+QPushButton#primaryScan {{ background: #156969; color: white; }}
+QPushButton#primaryScan:hover {{ background: #105454; }}
+QPushButton#folderScan:hover {{ background: palette(midlight); }}
+QPushButton#primaryScan:focus, QPushButton#folderScan:focus {{ border-color: palette(highlight); }}
+QPushButton#primaryScan:disabled {{ background: palette(button); color: palette(button-text); }}
 QLabel#warn {{ color: #b35c00; font-weight: 600; }}
 """
 

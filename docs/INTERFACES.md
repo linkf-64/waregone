@@ -1,4 +1,4 @@
-# Waregone v0.2 – work areas and interfaces
+# Waregone v0.2: work areas and interfaces
 
 Four work areas are built at the same time, each on its own branch. This file is the
 contract between them. Do not change a signature in this file without a note in your

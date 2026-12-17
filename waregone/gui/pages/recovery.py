@@ -23,7 +23,7 @@ from ..settings import Settings
 from ..widgets import Page, heading, muted
 from ..workers import TaskContext, Worker, start_worker
 
-HONEST = ("Honest limits: strong ransomware (AES, RSA, ChaCha) cannot be decrypted without the "
+HONEST = ("Strong ransomware (AES, RSA, ChaCha) cannot be decrypted without the "
           "attacker's key. Waregone cannot break it. These tools help only when a backup or "
           "snapshot exists, when the ransomware is weak, or when a free decryptor exists. "
           "Do not pay. Keep the encrypted files.")
