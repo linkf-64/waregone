@@ -118,7 +118,9 @@ class DashboardPage(Page):
         last = self.settings.get("last_scan")
         if last:
             self.v_scan.setText(last.get("result", "-"))
-            self.d_scan.setText(f"{last.get('time', '')}, {last.get('scanned', 0)} files")
+            count = last.get("scanned", 0)
+            unit = "file" if count == 1 else "files"
+            self.d_scan.setText(f"{last.get('time', '')}, {count} {unit}")
         else:
             self.v_scan.setText("Never")
             self.d_scan.clear()
