@@ -23,7 +23,7 @@ from ..settings import Settings
 from ..widgets import Page, heading, muted
 from ..workers import TaskContext, Worker, start_worker
 
-HONEST = ("Honest limits: strong ransomware (AES, RSA, ChaCha) cannot be decrypted without the "
+HONEST = ("Strong ransomware (AES, RSA, ChaCha) cannot be decrypted without the "
           "attacker's key. Waregone cannot break it. These tools help only when a backup or "
           "snapshot exists, when the ransomware is weak, or when a free decryptor exists. "
           "Do not pay. Keep the encrypted files.")
@@ -70,7 +70,7 @@ def render_plan_html(res: dict) -> str:
         for c in res["candidates"]:
             line = f"<b>{e(str(c.get('family', '?')))}</b> (score {e(str(c.get('score', '?')))})"
             if c.get("decryptor"):
-                line += f" - {e(str(c['decryptor']))}"
+                line += f": {e(str(c['decryptor']))}"
             out.append(f"<li>{line}</li>")
         out.append("</ul>")
     else:
@@ -95,7 +95,7 @@ def render_plan_html(res: dict) -> str:
         name = e(d["name"] or d["url"])
         title = f"<a href=\"{e(d['url'], quote=True)}\">{name}</a>" if is_web_url(d["url"]) else name
         vendor = f" ({e(d['vendor'])})" if d["vendor"] else ""
-        notes = f" - {e(d['notes'])}" if d["notes"] else ""
+        notes = f": {e(d['notes'])}" if d["notes"] else ""
         out.append(f"<li>{title}{vendor}{notes}</li>")
     out.append(f"<li><a href=\"{ransomware.NO_MORE_RANSOM}\">No More Ransom: free decryptors</a></li>")
     out.append(f"<li><a href=\"{ransomware.ID_RANSOMWARE}\">ID Ransomware: identify the family</a></li>")

@@ -17,7 +17,7 @@ from ..workers import Worker, start_worker
 THEMES = ["system", "light", "dark"]
 
 LIMITS = """
-<h3>Honest limits</h3>
+<h3>Limits</h3>
 <ul>
 <li>Waregone is a prototype. It is not a replacement for a maintained antivirus product.</li>
 <li>Detection is static. Waregone never runs the files it checks.
@@ -155,7 +155,7 @@ class SettingsPage(Page):
 
 
 class AboutPage(Page):
-    """Version and honest limits."""
+    """Version and limits."""
 
     def __init__(self) -> None:
         super().__init__()

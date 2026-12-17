@@ -54,14 +54,15 @@ def verdict_item(verdict: str) -> QTableWidgetItem:
     return it
 
 
-def card(title: str) -> tuple[QFrame, QLabel, QLabel]:
-    """A bordered info card. Returns (frame, value label, detail label)."""
+def status_group(title: str) -> tuple[QFrame, QLabel, QLabel]:
+    """Group a status value with its title and detail."""
     fr = QFrame()
-    fr.setObjectName("card")
     lay = QVBoxLayout(fr)
+    lay.setContentsMargins(0, 0, 0, 0)
+    lay.setSpacing(4)
     lay.addWidget(muted(title))
     value = QLabel("-")
-    value.setObjectName("cardValue")
+    value.setObjectName("statusValue")
     value.setWordWrap(True)
     detail = muted("")
     lay.addWidget(value)

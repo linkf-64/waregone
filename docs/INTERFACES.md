@@ -1,4 +1,4 @@
-# Waregone v0.2 – work areas and interfaces
+# Waregone v0.2: work areas and interfaces
 
 Four work areas are built at the same time, each on its own branch. This file is the
 contract between them. Do not change a signature in this file without a note in your
@@ -58,7 +58,7 @@ ransomware.recover_xor_key(original: bytes, encrypted: bytes) -> bytes | None
 ransomware.decrypt_folder(key, enc_dir, out_dir, appended_ext=None) -> list[dict]
 ```
 
-## New API – detect
+## New API: detect
 
 `Scanner` and `Finding` keep their current signatures (new keyword arguments with defaults
 are allowed). New:
@@ -69,7 +69,7 @@ update_signatures(dest: Path | None = None, sources: list[str] | None = None,
                   progress: Callable[[str], None] | None = None) -> dict  # {"rules": n, "hashes": n, "errors": [...]}
 ```
 
-## New API – realtime
+## New API: realtime
 
 ```python
 from waregone.realtime import Monitor, Event
@@ -93,7 +93,7 @@ m.running -> bool
 ```
 `on_event` can be called from a background thread. The GUI must marshal to the Qt thread.
 
-## New API – recovery
+## New API: recovery
 
 ```python
 from waregone.recovery import plan, RecoveryPlan
@@ -117,7 +117,7 @@ from waregone.recovery.decryptors import recommend, DecryptorInfo
 recommend(family: str) -> list[DecryptorInfo]   # name, vendor, url, notes
 ```
 
-## New API – gui
+## New API: gui
 
 ```python
 from waregone.gui import run
@@ -127,7 +127,7 @@ The GUI uses only the public APIs above. While other areas are not merged, the G
 degrade cleanly: wrap `from waregone.realtime import ...` and `from waregone.recovery import ...`
 in try/except ImportError and show "not available" for that tab.
 
-## New API – system (v0.3)
+## New API: system (v0.3)
 
 ```python
 from waregone.system import run_checks, SystemReport, SystemFinding
@@ -187,6 +187,6 @@ rootkit_behavior for a ptrace into a system process, or a kill of a security too
 | window-evasion | `waregone/system/antimonitor.py`, `waregone/system/names.py`, new `waregone/system/decoywin.py`, `tests/test_system_window_*.py`, the anti-monitoring section of `docs/system.md` |
 | windows-ready | Windows code paths in `waregone/realtime/`, `waregone/recovery/snapshots.py`, `waregone/system/kernel_windows.py`, `waregone/system/masquerade.py` (Windows parts only), `waregone/gui/` (tray, paths), `waregone/detect/clamav.py`; new `waregone/commands/selftest.py`, `scripts/windows-selftest.ps1`, `docs/windows-testing.md`, `tests/test_windows_*.py` |
 
-Do not rename existing functions (other modules import them, e.g. analysis.py uses
+Do not rename existing functions (other modules import them; for example, analysis.py uses
 `masquerade._linux_proc` and `masquerade._windows_proc`). Phase-0 sensor files and
 `pyproject.toml` are frozen: report any needed change in your final report instead.

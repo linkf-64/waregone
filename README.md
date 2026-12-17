@@ -22,7 +22,7 @@ Waregone is a small EDR with a Rust core and an always-on agent.
 Refer to [docs/ROADMAP.md](docs/ROADMAP.md). The Rust lessons are in
 [docs/rust-walkthrough/](docs/rust-walkthrough/README.md).
 
-## Honest limits
+## Limits
 
 - Strong modern ransomware (correct AES, RSA, ChaCha) **cannot be decrypted without the attacker's key**. No tool can do this.
 - Waregone recovers files only by these methods: a free decryptor exists, the encryption is weak, the ransomware encrypted only part of each file, a snapshot or backup exists, or the deleted originals are still on the disk.
