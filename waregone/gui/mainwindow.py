@@ -156,7 +156,7 @@ class MainWindow(QMainWindow):
     def _protection_changed(self, running: bool) -> None:
         self.refresh_dashboard()
         if self.tray:
-            self.tray.setToolTip("Waregone - protection on" if running else "Waregone")
+            self.tray.setToolTip("Waregone: protection on" if running else "Waregone")
 
     def _notify(self, ev: Any) -> None:
         """Show a tray notification for serious events."""
