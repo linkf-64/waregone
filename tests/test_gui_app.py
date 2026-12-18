@@ -100,9 +100,26 @@ def test_window_builds_and_every_page_opens(tmp_path):
 def test_dashboard_shows_state(tmp_path):
     w = make_window(tmp_path)
     assert w.dashboard.v_scan.text() == "Never"
-    assert "0 item" in w.dashboard.v_quar.text()
+    assert w.dashboard.v_quar.text() == "0 items"
     assert "hashes" in w.dashboard.v_sig.text()
     w.close()
+
+
+def test_dashboard_scan_summary(tmp_path):
+    w = make_window(tmp_path)
+    dashboard = w.dashboard
+    try:
+        for count, label in ((0, "0 files"), (1, "1 file"), (2, "2 files")):
+            dashboard.settings.set("last_scan", {"time": "10:30", "scanned": count, "result": "Complete"})
+            dashboard.refresh()
+            assert dashboard.v_scan.text() == "Complete"
+            assert dashboard.d_scan.text() == f"10:30, {label}"
+        dashboard.settings.set("last_scan", None)
+        dashboard.refresh()
+        assert dashboard.v_scan.text() == "Never"
+        assert dashboard.d_scan.text() == ""
+    finally:
+        w.close()
 
 
 # ---------------------------------------------------------------- scan, quarantine
